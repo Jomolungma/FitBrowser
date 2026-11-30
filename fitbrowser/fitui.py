@@ -482,6 +482,8 @@ class FitBrowser(tkinter.Frame):
         self.app = fitapp.App(useConfigFile, configFile)
         self.autostart = tkinter.BooleanVar()
         self.autoopen = tkinter.BooleanVar()
+        self.filterBySport = tkinter.StringVar()
+        self.withLocationOnly = tkinter.BooleanVar()
         self.builtinCss = tkinter.BooleanVar()
         self.googleMapsEnable = tkinter.BooleanVar()
         self.geonamesEnable = tkinter.BooleanVar()
@@ -498,6 +500,8 @@ class FitBrowser(tkinter.Frame):
         self.setupDnd()
         self.updateUiConfigurationFromApp()
         self.updateWidgets()
+        self.filterBySport.trace_add("write", self.filterBySportCallback)
+        self.withLocationOnly.trace_add("write", self.withLocationOnlyCallback)
         self.googleMapsEnable.trace_add("write", self.googleMapsEnableCallback)
         self.geonamesEnable.trace_add("write", self.geonamesEnableCallback)
 
@@ -527,6 +531,11 @@ class FitBrowser(tkinter.Frame):
         self.widgets["fileMenu"] = fileMenu
 
         filterMenu = tkinter.Menu(menuBar, tearoff=0)
+        sportFilterMenu = tkinter.Menu(filterMenu, tearoff=0)
+        sportFilterMenu.add_radiobutton(label="Running", variable=self.filterBySport, value="Running")
+        sportFilterMenu.add_radiobutton(label="Cycling", variable=self.filterBySport, value="Cycling")
+        sportFilterMenu.add_radiobutton(label="Swimming", variable=self.filterBySport, value="Swimming")
+        filterMenu.add_cascade(label="By Sport", menu=sportFilterMenu)
         filterMenu.add_command(label="By Date ...", command=self.filterByDateFromMenu)
         filterMenu.add_separator()
         filterMenu.add_command(label="Reset", command=self.resetFilterFromMenu)
@@ -545,6 +554,7 @@ class FitBrowser(tkinter.Frame):
         optionsMenu = tkinter.Menu(menuBar, tearoff=0)
         optionsMenu.add_checkbutton(label="Autostart", variable=self.autostart, onvalue=True, offvalue=False)
         optionsMenu.add_checkbutton(label="Autoopen", variable=self.autoopen, onvalue=True, offvalue=False)
+        optionsMenu.add_checkbutton(label="With Location", variable=self.withLocationOnly, onvalue=True, offvalue=False)
 
         cssMenu = tkinter.Menu(optionsMenu, tearoff=0)
         cssMenu.add_checkbutton(label="Built-In", variable=self.builtinCss, onvalue=True, offvalue=False)
@@ -618,7 +628,7 @@ class FitBrowser(tkinter.Frame):
 
     @property
     def loaded(self):
-        return bool(self.app.activities)
+        return self.app.activities is not None
 
     @property
     def running(self):
@@ -663,6 +673,7 @@ class FitBrowser(tkinter.Frame):
         config = self.app.config
         self.autostart.set(config["autostart"])
         self.autoopen.set(config["autoopen"])
+        self.withLocationOnly.set(config["withLocationOnly"])
         self.builtinCss.set(config["html"]["builtinCss"])
         self.googleMapsEnable.set(config["googleMaps"]["enable"])
         self.geonamesEnable.set(config["geonames"]["enable"])
@@ -671,6 +682,7 @@ class FitBrowser(tkinter.Frame):
         config = self.app.config
         config["autostart"] = self.autostart.get()
         config["autoopen"] = self.autoopen.get()
+        config["withLocationOnly"] = self.withLocationOnly.get()
         config["html"]["builtinCss"] = self.builtinCss.get()
         config["googleMaps"]["enable"] = self.googleMapsEnable.get()
         config["geonames"]["enable"] = self.geonamesEnable.get()
@@ -719,14 +731,19 @@ class FitBrowser(tkinter.Frame):
         fileTypeSuggestion = [["FIT Files", "*.fit"], ["Training Center Files", "*.tcx"], ["Sport Tracks Files", "*.logbook3"], ["Apple Health Files", "*.gpx"], ["Zip Files", "*.zip"]]
         return tkinter.filedialog.askopenfilenames(title=title, filetypes=fileTypeSuggestion)
 
-    def updateWidgetsAfterOpen(self):
+    def updateNumberOfActivities(self):
         numberOfActivities = len(self.app.activities)
         numberOfLocations = len(self.app.groupedActivities)
         self.numberOfActivities.set(str(numberOfActivities))
         self.numberOfLocations.set(str(numberOfLocations))
+
+    def updateWidgetsAfterOpen(self):
+        numberOfActivities = len(self.app.activities)
         self.statusMessage.set("{0} activities loaded.".format(numberOfActivities))
 
+        self.updateNumberOfActivities()
         self.updateWidgets()
+
         if self.loaded and self.app.config["autostart"]:
             self.start()
 
@@ -736,7 +753,10 @@ class FitBrowser(tkinter.Frame):
 
         if self.openHelper.done:
             if bool(self.openHelper):
-                self.app.setActivities(self.openHelper.activities)
+                activities = self.openHelper.activities
+                if self.withLocationOnly.get():
+                    activities = fitact.ActivitiesFilteredWithLocationOnly(activities)
+                self.app.setActivities(activities)
                 self.updateWidgetsAfterOpen()
             else:
                 self.statusMessage.set("Failed to load activities.")
@@ -787,6 +807,7 @@ class FitBrowser(tkinter.Frame):
         self.statusMessage.set("Stopped.")
 
     def exitFromMenu(self):
+        self.updateAppConfigurationFromUi()
         self.app.stop()
         self.app.close()
         self.top.quit()
@@ -834,6 +855,19 @@ class FitBrowser(tkinter.Frame):
                 self.statusMessage.set("Invalid HTTP Server configuration.")
         else:
             self.statusMessage.set("HTTP Server configuration canceled.")
+
+    def withLocationOnlyCallback(self, *args):
+        if self.withLocationOnly.get():
+            self.app.filterWithLocationOnly()
+            self.statusMessage.set("Only showing activities with GPS locations.")
+            self.updateNumberOfActivities()
+
+    def filterBySportCallback(self, *args):
+        sport = self.filterBySport.get()
+        if sport != "":
+            self.app.filterBySport(sport)
+            self.statusMessage.set("Only showing \"" + sport + "\" activities.")
+            self.updateNumberOfActivities()
 
     def geonamesEnableCallback(self, *args):
         if self.geonamesEnable.get():
@@ -949,6 +983,7 @@ class FitBrowser(tkinter.Frame):
         if not self.loaded:
             return
         self.app.resetFilter()
+        self.updateNumberOfActivities()
         self.statusMessage.set("Filter reset, " + str(len(self.app.activities)) + " messages loaded.")
 
     def copyUrlFromMenu(self):

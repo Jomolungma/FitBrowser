@@ -56,8 +56,9 @@ class FitConfig:
     ]
 
     defaultConfig = {
-        "autostart": True,
-        "autoopen": True,
+        "autostart": False,
+        "autoopen": False,
+        "withLocationOnly": False,
         "groupRadiusKm": 10.0,
         "html": {
             "builtinCss": True,
@@ -85,6 +86,15 @@ class FitConfig:
         self.config = FitConfig.defaultConfig
         self.useConfigFile = useConfigFile
         self.configFile = configFile if useConfigFile else None
+        self.toplevelData = []
+        self.toplevelGroups = []
+        # pylint: disable=consider-using-dict-items
+        # pylint: disable=consider-iterating-dictionary
+        for key in self.config.keys():
+            if isinstance(self.config[key], dict):
+                self.toplevelGroups.append(key)
+            elif key != "locationCache":
+                self.toplevelData.append(key)
         self.load()
 
     def __contains__(self, groupName):
@@ -152,8 +162,8 @@ class FitConfig:
         self.merge(data)
 
     def merge(self, data):
-        self.mergeValues(self.config, data, ["autostart", "autoopen", "groupRadiusKm"])
-        for toplevel in ["html", "http", "geonames", "googleMaps"]:
+        self.mergeValues(self.config, data, self.toplevelData)
+        for toplevel in self.toplevelGroups:
             self.mergeToplevel(data, toplevel)
         if "locationCache" in data:
             for record in data["locationCache"]:

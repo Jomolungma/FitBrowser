@@ -183,8 +183,12 @@ class App:
         return self.httpServerManager.url
 
     @property
+    def is_filtered(self):
+        return self.filteredActivities
+
+    @property
     def activities(self):
-        return self.filteredActivities if self.filteredActivities else self.unfilteredActivities
+        return self.filteredActivities if self.filteredActivities is not None else self.unfilteredActivities
 
     def setStatisticsCollector(self, collector):
         self.statisticsCollector = collector
@@ -218,14 +222,30 @@ class App:
         self.filteredActivities = fitact.ActivitiesFilteredByDate(self.activities, fromDate, toDate)
         self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
 
-    def currentDateRangeFilter(self):
-        if not self.filteredActivities:
-            return None, None
-        return self.filteredActivities.from_time, self.filteredActivities.to_time
+    def filterWithLocationOnly(self):
+        if self.activities is None:
+            return
+        if isinstance(self.activities, fitact.ActivitiesFilteredWithLocationOnly):
+            return
+        self.filteredActivities = fitact.ActivitiesFilteredWithLocationOnly(self.activities)
+        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
 
     def resetFilter(self):
         self.filteredActivities = None
         self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+
+    def filterBySport(self, sport):
+        if not isinstance(self.filteredActivities, fitact.ActivitiesFilteredBySport):
+            activitiesToFilter = self.activities
+        else:
+            activitiesToFilter = self.filteredActivities.activities
+        self.filteredActivities = fitact.ActivitiesFilteredBySport(activitiesToFilter, sport)
+        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+
+    def currentDateRangeFilter(self):
+        if not self.filteredActivities:
+            return None, None
+        return self.filteredActivities.from_time, self.filteredActivities.to_time
 
     def startHttpServer(self):
         if self.httpServerManager:

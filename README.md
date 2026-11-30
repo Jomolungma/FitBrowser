@@ -4,8 +4,9 @@
 tracks in your browser, with Google Maps integration, so that you can
 see your running or cycling tracks on a map.
 
-![Fit Browser Overview](https://github.com/Jomolungma/FitBrowser/blob/main/Fit_Browser_Overview.jpg)
-![Fit Browser Activity](https://github.com/Jomolungma/FitBrowser/blob/main/Fit_Browser_Activity.jpg)
+![Fit Browser Screenshot](https://raw.githubusercontent.com/Jomolungma/FitBrowser/main/Fit_Browser_Screenshot.jpg)
+![Fit Browser Overview](https://raw.githubusercontent.com/Jomolungma/FitBrowser/main/Fit_Browser_Overview.jpg)
+![Fit Browser Activity](https://raw.githubusercontent.com/Jomolungma/FitBrowser/main/Fit_Browser_Activity.jpg)
 
 # Background
 
@@ -104,7 +105,8 @@ Browser` from the `Server` menu.
   - `Close` Does the obvious. You can also use `Ctrl-w`.
   - `Exit` Does the obvious. You can also use `Ctrl-x`.
 - `Filter`
-  - `By date ...` Filters the activities by start and end dates.
+  - `By Sport` Only show activities for this sport.
+  - `By Date ...` Filters the activities by start and end dates.
     This can be done after loading activities, but before starting
     the Web server.
   - `Reset` Resets the date filter.
@@ -126,6 +128,8 @@ menu is disabled when the built-in Web server is running.
 - `Autoopen` Automatically open the activity overview page in a Web
   browser after starting the web server.
 - `HTML` Options related to the HTML rendering.
+- `With Location` When loading files, ignore activities without
+  location information.
 - `Style Sheet`
   - `Built-In` Use the built-in style sheet for formatting.
   - `Load ...` Use a separate CSS file for formatting messages.
@@ -186,7 +190,7 @@ be re-created from built-in default values.
 # Command Line
 
 When installed from the Wheel or using pip, you also get the
-`fitbrowser` command-line tool.
+`fitbrowser-cli` command-line tool.
 
 `fitbrowser` can be used to run the web server from the command line.
 It also reads the `~/.fitBrowser` configuration file and therefore
@@ -194,17 +198,15 @@ applies the same options configured in the GUI.
 
 # Issues
 
-If the map does not show, then the Google Maps API key is incorrect.
-See `Set-Up` above.
+If the map does not show, then make sure that the Google Maps API key
+is correct and that `Enable` for the `Google Maps` option is checked.
 
 If locations are shown as numerical latitude and longitude values,
-then the Geonames user name is incorrect. See `Set Up` above.
+then make sure that the Geonames user name is correct and that `Enable`
+for the `Geonames` option is checked.
 
 Some devices allow you to select the sport (e.g., Running or Cycling)
 for an activity. Other activities show up as "Moving."
-
-**Fit Browser** was not tested with multisport activities (e.g., a
-Triathlon) yet.
 
 # Local Processing
 
