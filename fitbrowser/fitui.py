@@ -4,6 +4,7 @@
 The GUI.
 """
 
+import math
 import datetime
 import webbrowser
 import threading
@@ -152,46 +153,83 @@ class HttpConfigurator(tkinter.Toplevel):
         self.grab_set()
         self.parent.top.wait_window(self)
 
-class FilterByDate(tkinter.Toplevel):
+class ApplyFilter(tkinter.Toplevel):
     """
-    Top-level window for filtering by date.
+    Top-level window for filtering by sport, date and distance.
     """
 
-    def __init__(self, parent, app):
+    def __init__(self, parent, app, currentFilterProperties = None):
         super().__init__(parent.top)
         self.success = False
         self.parent = parent
         self.top = self.parent.top
-        self.fromDate = None
-        self.toDate = None
+        self.filterProperties = None
+        self.sportVar = tkinter.StringVar()
         self.fromDateVar = tkinter.StringVar()
         self.toDateVar = tkinter.StringVar()
+        self.fromDistVar = tkinter.StringVar()
+        self.toDistVar = tkinter.StringVar()
+        self.locationVar = tkinter.StringVar()
+        self.radiusVar = tkinter.StringVar()
         self.statusMessage = tkinter.StringVar()
+        self.locationNames = []
+        self.locationPositions = []
         self.app = app
         self.widgets = dict()
         self.createWidgets()
         self.updateFromAndToDates()
-        self.statusMessage.set("Filter By Date.")
+        self.updateLocations()
+        if currentFilterProperties is not None:
+            self.applyFilterProperties(currentFilterProperties)
+        self.statusMessage.set("Apply Filter.")
 
     def __bool__(self):
         return self.success
 
     def createWidgets(self):
-        self.title("Filter By Date")
+        self.title("Apply Filter")
 
-        fromFrame = ttk.Frame(self)
-        fromLabel = ttk.Label(fromFrame, text="From", width=8, anchor="e", font=self.parent.defaultFont)
-        fromEntry = ttk.Entry(fromFrame, width=30, textvariable=self.fromDateVar)
-        fromLabel.pack(side="left", padx=10)
-        fromEntry.pack(side="left", fill="x", expand="yes", padx=10)
-        fromFrame.pack(side="top", fill="x")
+        sportFrame = ttk.Frame(self)
+        sportLabel = ttk.Label(sportFrame, text="Sport", width=12, anchor="e", font=self.parent.defaultFont)
+        sportCombo = ttk.Combobox(sportFrame, width=20, values=["", "Running", "Cycling", "Swimming"], textvariable=self.sportVar)
+        sportLabel.pack(side="left", padx=10)
+        sportCombo.pack(side="left", fill="x", padx=10)
+        sportFrame.pack(side="top", fill="x")
+        self.widgets["sportCombo"] = sportCombo
 
-        toFrame = ttk.Frame(self)
-        toLabel = ttk.Label(toFrame, text="To", width=8, anchor="e", font=self.parent.defaultFont)
-        toEntry = ttk.Entry(toFrame, width=30, textvariable=self.toDateVar)
-        toLabel.pack(side="left", padx=10)
-        toEntry.pack(side="left", fill="x", expand="yes", padx=10)
-        toFrame.pack(side="top", fill="x")
+        dateFrame = ttk.Frame(self)
+        dateLabel = ttk.Label(dateFrame, text="Date", width=12, anchor="e", font=self.parent.defaultFont)
+        dateFromEntry = ttk.Entry(dateFrame, width=16, textvariable=self.fromDateVar)
+        dateToLabel = ttk.Label(dateFrame, text="to", font=self.parent.defaultFont)
+        dateToEntry = ttk.Entry(dateFrame, width=16, textvariable=self.toDateVar)
+        dateLabel.pack(side="left", padx=10)
+        dateFromEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        dateToLabel.pack(side="left", padx=5)
+        dateToEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        dateFrame.pack(side="top", fill="x")
+
+        distFrame = ttk.Frame(self)
+        distLabel = ttk.Label(distFrame, text="Distance", width=12, anchor="e", font=self.parent.defaultFont)
+        distFromEntry = ttk.Entry(distFrame, width=16, textvariable=self.fromDistVar)
+        distToLabel = ttk.Label(distFrame, text="to", font=self.parent.defaultFont)
+        distToEntry = ttk.Entry(distFrame, width=16, textvariable=self.toDistVar)
+        distLabel.pack(side="left", padx=10)
+        distFromEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        distToLabel.pack(side="left", padx=5)
+        distToEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        distFrame.pack(side="top", fill="x")
+
+        locationFrame = ttk.Frame(self)
+        locationLabel = ttk.Label(locationFrame, text="Location", width=12, anchor="e", font=self.parent.defaultFont)
+        locationCombo = ttk.Combobox(locationFrame, width=30, values=[], textvariable=self.locationVar)
+        locationRadiusLabel = ttk.Label(locationFrame, text="Radius", font=self.parent.defaultFont)
+        locationRadiusEntry = ttk.Entry(locationFrame, width=10, textvariable=self.radiusVar)
+        locationLabel.pack(side="left", padx=10)
+        locationCombo.pack(side="left", fill="x", padx=10)
+        locationRadiusLabel.pack(side="left", padx=5)
+        locationRadiusEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        locationFrame.pack(side="top", fill="x")
+        self.widgets["locationCombo"] = locationCombo
 
         buttonFrame = ttk.Frame(self)
         buttonFrameInt = ttk.Frame(buttonFrame)
@@ -207,13 +245,67 @@ class FilterByDate(tkinter.Toplevel):
         statusLabel.pack(side="left", fill="x", expand="yes")
         statusFrame.pack(side="top", fill="x")
 
+    def applyFilterProperties(self, filterProperties):
+        if "sport" in filterProperties and filterProperties["sport"] is not None:
+            found=False
+            for sport in self.widgets["sportCombo"].cget("values"):
+                if sport.casefold() == filterProperties["sport"].casefold():
+                    self.widgets["sportCombo"].set(sport)
+                    found=True
+                    break
+            if not found:
+                self.widgets["sportCombo"].current(0)
+        if "fromDate" in filterProperties and filterProperties["fromDate"] is not None:
+            self.fromDateVar.set(filterProperties["fromDate"].strftime("%Y-%m-%d"))
+        if "toDate" in filterProperties and filterProperties["toDate"] is not None:
+            self.toDateVar.set(filterProperties["toDate"].strftime("%Y-%m-%d"))
+        if "fromDist_m" in filterProperties and filterProperties["fromDist_m"] is not None:
+            self.fromDistVar.set(f"{filterProperties["fromDist_m"]/1000:.1f}")
+        if "toDist_m" in filterProperties and filterProperties["toDist_m"] is not None:
+            self.toDistVar.set(f"{filterProperties["toDist_m"]/1000:.1f}")
+        if "location" in filterProperties and filterProperties["location"] is not None:
+            found=False
+            for i in range(1,len(self.locationPositions)):
+                if math.isclose(self.locationPositions[i][0], filterProperties["location"][0]):
+                    if math.isclose(self.locationPositions[i][1], filterProperties["location"][1]):
+                        self.widgets["locationCombo"].current(i)
+                        found=True
+            if not found:
+                self.widgets["locationCombo"].current(0)
+        if "radius_m" in filterProperties and filterProperties["radius_m"] is not None:
+            self.radiusVar.set(f"{filterProperties["radius_m"]/1000:.1f}")
+
     def updateFromAndToDates(self):
         if len(self.app.activities) == 0:
+            self.fromDateVar.set("")
+            self.toDateVar.set("")
             return
         firstYear, firstMonth, firstDay = self.app.activities.calendar.getFirstDay()
         lastYear, lastMonth, lastDay = self.app.activities.calendar.getLastDay()
         self.fromDateVar.set("{0:04d}-{1:02d}-{2:02d}".format(firstYear, firstMonth, firstDay))
         self.toDateVar.set("{0:04d}-{1:02d}-{2:02d}".format(lastYear, lastMonth, lastDay))
+
+    def updateLocations(self):
+        # pylint: disable=duplicate-code
+        self.locationNames = [""]
+        self.locationPositions = [None]
+
+        geoLocator = self.app.geoLocator
+        for locationGroup in self.app.groupedActivities:
+            try:
+                place = geoLocator.nearest_city(locationGroup.lat, locationGroup.lng)
+            except:
+                place = None
+            if place is not None:
+                location = f"{str(place[1])}, {str(place[0])}"
+            else:
+                location = f"{locationGroup.lat:.5f},{locationGroup.lng:.5f}"
+
+            self.locationPositions.append((locationGroup.lat, locationGroup.lng))
+            self.locationNames.append(location)
+
+        self.radiusVar.set(str(self.app.groupedActivities.distance_km))
+        self.widgets["locationCombo"].configure(values=self.locationNames)
 
     def getDateFromEntry(self, label, name):
         dateTxt = label.get().strip()
@@ -221,18 +313,46 @@ class FilterByDate(tkinter.Toplevel):
             try:
                 date = datetime.datetime.strptime(dateTxt, "%Y-%m-%d").date()
             except:
-                self.statusMessage.set("Invalid \"" + name + "\" date, must be yyyy-mm-dd.")
+                self.statusMessage.set("Invalid " + name + " date, must be yyyy-mm-dd.")
                 raise
         else:
             date = None
         return date
 
+    def getValueFromEntry(self, label, name, factor=1):
+        valueTxt = label.get().strip()
+        if len(valueTxt) > 0:
+            try:
+                value = float(valueTxt) * factor
+            except:
+                self.statusMessage.set("Invalid " + name + ", must be a number.")
+                raise
+        else:
+            value = None
+        return value
+
+    def getLocation(self):
+        if self.widgets["locationCombo"].current() != -1:
+            location = self.locationPositions[self.widgets["locationCombo"].current()]
+        else:
+            location = None
+        return location
+
     def applyButtonPressed(self):
         try:
-            self.fromDate = self.getDateFromEntry(self.fromDateVar, "From")
-            self.toDate = self.getDateFromEntry(self.toDateVar, "To")
+            self.filterProperties = {
+                "sport": self.sportVar.get() if self.sportVar.get() != "" else None,
+                "fromDate": self.getDateFromEntry(self.fromDateVar, "From date"),
+                "toDate": self.getDateFromEntry(self.toDateVar, "To date"),
+                "fromDist_m": self.getValueFromEntry(self.fromDistVar, "From distance", 1000),
+                "toDist_m": self.getValueFromEntry(self.toDistVar, "To distance", 1000),
+                "location": self.getLocation(),
+                "radius_m": self.getValueFromEntry(self.radiusVar, "Radius", 1000)
+            }
         except:
+            self.filterProperties = None
             return
+
         self.success = True
         self.destroy()
 
@@ -447,8 +567,7 @@ class GeneralOptionsConfigurator(tkinter.Toplevel):
 
 class UiFilesOpener(fitbgfo.BgFilesOpener):
     """
-    Halper class to open activity files in the background, showing progress
-    on the console.
+    Halper class to open activity files in the background.
     """
 
     def __init__(self, parent, files, groupRadiusKm):
@@ -468,6 +587,24 @@ class UiFilesOpener(fitbgfo.BgFilesOpener):
         self.count += 1
         if summary["start_lat"] is not None and summary["start_lng"] is not None:
             self.locations.add(summary["start_lat"], summary["start_lng"])
+
+class UiLocationResolver(fitbgfo.BgLocationResolver):
+    """
+    Halper class to resolve locations in the background.
+    """
+
+    def __init__(self, parent, locationGroups, geoLocator):
+        self.parent = parent
+        self.locationsResolved = 0
+        self.totalNumberOfLocations = len(locationGroups)
+        super().__init__(locationGroups, geoLocator, self.locationResolved)
+
+    def start(self):
+        self.parent.statusMessage.set("Resolving locations ...")
+        super().start()
+
+    def locationResolved(self, location):
+        self.locationsResolved += 1
 
 class FitBrowser(tkinter.Frame):
     """
@@ -495,6 +632,7 @@ class FitBrowser(tkinter.Frame):
         self.statusRunning = tkinter.StringVar()
         self.statisticsCollector = None
         self.openHelper = None
+        self.locationHelper = None
         self.widgets = {}
         self.createWidgets()
         self.setupDnd()
@@ -531,12 +669,7 @@ class FitBrowser(tkinter.Frame):
         self.widgets["fileMenu"] = fileMenu
 
         filterMenu = tkinter.Menu(menuBar, tearoff=0)
-        sportFilterMenu = tkinter.Menu(filterMenu, tearoff=0)
-        sportFilterMenu.add_radiobutton(label="Running", variable=self.filterBySport, value="Running")
-        sportFilterMenu.add_radiobutton(label="Cycling", variable=self.filterBySport, value="Cycling")
-        sportFilterMenu.add_radiobutton(label="Swimming", variable=self.filterBySport, value="Swimming")
-        filterMenu.add_cascade(label="By Sport", menu=sportFilterMenu)
-        filterMenu.add_command(label="By Date ...", command=self.filterByDateFromMenu)
+        filterMenu.add_command(label="Apply Filter ...", command=self.applyFilterFromMenu)
         filterMenu.add_separator()
         filterMenu.add_command(label="Reset", command=self.resetFilterFromMenu)
         menuBar.add_cascade(label="Filter", menu=filterMenu)
@@ -732,9 +865,13 @@ class FitBrowser(tkinter.Frame):
         return tkinter.filedialog.askopenfilenames(title=title, filetypes=fileTypeSuggestion)
 
     def updateNumberOfActivities(self):
-        numberOfActivities = len(self.app.activities)
+        totalNumberOfActivities = len(self.app.unfilteredActivities)
+        filteredNumberOfActivities = len(self.app.activities)
         numberOfLocations = len(self.app.groupedActivities)
-        self.numberOfActivities.set(str(numberOfActivities))
+        if filteredNumberOfActivities == totalNumberOfActivities:
+            self.numberOfActivities.set(str(filteredNumberOfActivities))
+        else:
+            self.numberOfActivities.set(f"{filteredNumberOfActivities} / {totalNumberOfActivities}")
         self.numberOfLocations.set(str(numberOfLocations))
 
     def updateWidgetsAfterOpen(self):
@@ -757,16 +894,40 @@ class FitBrowser(tkinter.Frame):
                 if self.withLocationOnly.get():
                     activities = fitact.ActivitiesFilteredWithLocationOnly(activities)
                 self.app.setActivities(activities)
-                self.updateWidgetsAfterOpen()
+                self.locationHelper = UiLocationResolver(self, self.app.groupedActivities, self.app.geoLocator)
+                self.locationHelper.start()
             else:
+                self.locationHelper = None
                 self.statusMessage.set("Failed to load activities.")
+            self.openHelper.close()
             self.openHelper = None
-        else:
-            self.top.after(FitBrowser.updatePeriodMs, self.updateFileLoadStatistics)
+
+    def updateLocationResolverStatistics(self):
+        locationsResolved = self.locationHelper.locationsResolved
+        totalNumberOfLocations = self.locationHelper.totalNumberOfLocations
+
+        self.numberOfLocations.set(f"{locationsResolved} / {totalNumberOfLocations}")
+
+        if self.locationHelper.done:
+            self.locationHelper.close()
+            self.locationHelper = None
+            self.updateWidgetsAfterOpen()
+
+    def updateStatisticsDuringOpen(self):
+        if self.openHelper is not None:
+            self.updateFileLoadStatistics()
+        elif self.locationHelper is not None:
+            self.updateLocationResolverStatistics()
+        if self.openHelper is not None or self.locationHelper is not None:
+            self.top.after(FitBrowser.updatePeriodMs, self.updateStatisticsDuringOpen)
 
     def open(self, fileNames):
+        self.numberOfActivities.set("")
+        self.numberOfLocations.set("")
+        self.locationHelper = None
         self.openHelper = UiFilesOpener(self, fileNames, self.app.config["groupRadiusKm"])
-        self.top.after(FitBrowser.updatePeriodMs, self.updateFileLoadStatistics)
+        self.openHelper.start()
+        self.top.after(FitBrowser.updatePeriodMs, self.updateStatisticsDuringOpen)
 
     def close(self):
         self.app.close()
@@ -784,11 +945,11 @@ class FitBrowser(tkinter.Frame):
         self.app.start()
         self.updateWidgets()
         self.statusMessage.set("Server started at " + self.app.url + ".")
-        self.top.after(FitBrowser.updatePeriodMs, self.updateStatistics)
+        self.top.after(FitBrowser.updatePeriodMs, self.updateHttpStatistics)
         if self.running and self.app.config["autoopen"]:
             self.openUrl()
 
-    def updateStatistics(self):
+    def updateHttpStatistics(self):
         if not self.running:
             return
         totalDownloads = self.statisticsCollector.totalDownloads
@@ -799,7 +960,7 @@ class FitBrowser(tkinter.Frame):
             statsMessage += "{0} active, ".format(activeDownloads)
             statsMessage += "{0:.1f} MB served.".format(bytesServed / (1 << 20))
             self.statusMessage.set(statsMessage)
-        self.top.after(FitBrowser.updatePeriodMs, self.updateStatistics)
+        self.top.after(FitBrowser.updatePeriodMs, self.updateHttpStatistics)
 
     def stop(self):
         self.app.stop()
@@ -969,12 +1130,14 @@ class FitBrowser(tkinter.Frame):
             self.statusMessage.set("Options settings canceled.")
         self.updateAppConfigurationFromUi()
 
-    def filterByDateFromMenu(self):
-        self.statusMessage.set("Filtering by date ...")
-        dateFilter = FilterByDate(self, self.app)
-        dateFilter.run()
-        if dateFilter:
-            self.app.filterByDateRange(dateFilter.fromDate, dateFilter.toDate)
+    def applyFilterFromMenu(self):
+        self.statusMessage.set("Applying filter ...")
+        currentFilterProperties = self.app.activities.filterProperties if isinstance(self.app.activities, fitact.FilteredActivities) else None
+        applyFilter = ApplyFilter(self, self.app, currentFilterProperties)
+        applyFilter.run()
+        if applyFilter:
+            self.app.applyFilter(applyFilter.filterProperties)
+            self.updateNumberOfActivities()
             self.statusMessage.set(str(len(self.app.activities)) + " activities filtered.")
         else:
             self.statusMessage.set("Filter canceled.")
@@ -984,7 +1147,7 @@ class FitBrowser(tkinter.Frame):
             return
         self.app.resetFilter()
         self.updateNumberOfActivities()
-        self.statusMessage.set("Filter reset, " + str(len(self.app.activities)) + " messages loaded.")
+        self.statusMessage.set("Filter reset, " + str(len(self.app.activities)) + " activities loaded.")
 
     def copyUrlFromMenu(self):
         if self.running:

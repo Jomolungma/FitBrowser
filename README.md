@@ -1,8 +1,8 @@
 # Fit Browser
 
-**Fit Browser** loads your fitness activities and renders their GPS
-tracks in your browser, with Google Maps integration, so that you can
-see your running or cycling tracks on a map.
+**Fit Browser** loads your fitness activities, allows you to browse them,
+and renders their GPS tracks in your browser, with Google Maps integration,
+so that you can see your running or cycling tracks on a map.
 
 ![Fit Browser Screenshot](https://raw.githubusercontent.com/Jomolungma/FitBrowser/main/Fit_Browser_Screenshot.jpg)
 ![Fit Browser Overview](https://raw.githubusercontent.com/Jomolungma/FitBrowser/main/Fit_Browser_Overview.jpg)
@@ -37,7 +37,8 @@ See below for more details.
 
 # Installation
 
-**Fit Browser** runs on Linux, Windows, and MacOS.
+**Fit Browser** runs wherever Python is available, including on Linux,
+Windows, and MacOS.
 
 - On Windows, you can download and run the `fitbrowser.exe` executable
   from the [latest release](https://github.com/Jomolungma/FitBrowser/releases/latest).
@@ -105,11 +106,10 @@ Browser` from the `Server` menu.
   - `Close` Does the obvious. You can also use `Ctrl-w`.
   - `Exit` Does the obvious. You can also use `Ctrl-x`.
 - `Filter`
-  - `By Sport` Only show activities for this sport.
-  - `By Date ...` Filters the activities by start and end dates.
-    This can be done after loading activities, but before starting
-    the Web server.
-  - `Reset` Resets the date filter.
+  - `Apply Filter ...` Filters activities by sport, date, distance
+    and/or location. This can be done after loading activities, but
+    before starting the Web server.
+  - `Reset` Resets the filter.
 - `Server`
   - `Start` Starts the built-in Web server.
   - `Stop` Stops the built-in Web server.

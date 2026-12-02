@@ -237,12 +237,15 @@ class FitHtmlFormatter:
         htmlLines.append(self.formatDayAndTime(activity.time()))
         if hasTrack:
             htmlLines.append("</a> ")
-        htmlLines.append(self.formatDistance(summaryData["distance_m"]))
-        htmlLines.append(summaryData["sport"].capitalize())
-        htmlLines.append(self.formatDuration(summaryData["duration_s"]))
+        formattedDistance = self.formatDistance(summaryData["distance_m"])
+        formattedSport = summaryData["sport"].capitalize()
+        formattedDuration = self.formatDuration(summaryData["duration_s"])
         locationName = self.formatLocation(summaryData["start_lat"], summaryData["start_lng"])
         if locationName:
-            htmlLines.append("near " + locationName)
+            formattedLocation = f" near {locationName}"
+        else:
+            formattedLocation = ""
+        htmlLines.append(f"{formattedDistance} {formattedSport} {formattedDuration}{formattedLocation}.")
         return FitHtmlFormatter.joinLines(htmlLines)
 
     def cumulateActivitiesForMonth(self, year, month):

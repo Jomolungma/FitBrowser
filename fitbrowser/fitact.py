@@ -24,7 +24,8 @@
 - LocationSet: a set of lat/lng locations that leaves out any location
   within a given distance of one already in it.
 - open_activities(path): picks whichever of the classes above matches
-  path's extension (.fit / .zip / .tcx / .logbook3 / .gpx).
+  path's extension (.fit / .zip / .tcx / .logbook3 / .gpx) - or, for an
+  open stream (io.BytesIO, io.StringIO, ...), the stream's content.
 
 All of these classes have the identical public API: list_activities,
 summarize_activity, extract_records, extract_pauses, extract_elevation -
@@ -43,6 +44,7 @@ Used by activity_to_json.py (one activity -> data.json for the map viewer)
 and activity_summary.py (summary of every activity in a file).
 """
 
+import io
 import os
 import sys
 import math
@@ -127,28 +129,28 @@ class Calendar:
     #
 
     def getFirstYear(self):
-        return self.years[0]
+        return self.years[0] if len(self.years) > 0 else None
 
     def getLastYear(self):
-        return self.years[-1]
+        return self.years[-1] if len(self.years) > 0 else None
 
     def getFirstMonth(self, year=None):
         firstYear = year if year else self.getFirstYear()
-        return firstYear, self.months[firstYear][0]
+        return firstYear, self.months[firstYear][0] if firstYear else None
 
     def getLastMonth(self, year=None):
         lastYear = year if year else self.getLastYear()
-        return lastYear, self.months[lastYear][-1]
+        return lastYear, self.months[lastYear][-1] if lastYear else None
 
     def getFirstDay(self, year=None, month=None):
         firstYear = year if year else self.getFirstYear()
         firstMonth = month if month else self.getFirstMonth(firstYear)[1]
-        return firstYear, firstMonth, self.days[firstYear][firstMonth][0]
+        return firstYear, firstMonth, self.days[firstYear][firstMonth][0] if firstYear else None
 
     def getLastDay(self, year=None, month=None):
         lastYear = year if year else self.getLastYear()
         lastMonth = month if month else self.getLastMonth(lastYear)[1]
-        return lastYear, lastMonth, self.days[lastYear][lastMonth][-1]
+        return lastYear, lastMonth, self.days[lastYear][lastMonth][-1] if lastYear else None
 
     #
     # Find the previous available year.
@@ -2203,6 +2205,76 @@ class ActivitiesFilteredBySport(ActivitiesSubset):
         super().__init__(activities, timestamps)
 
 
+class FilteredActivities(ActivitiesSubset):
+    """A view onto another Activities instance, restricted to the activities
+    that have the chosen properties.
+    """
+
+    defaultLocationRadius_m = 10000
+
+    def __init__(self, activities, props):
+        self.sport = props["sport"].casefold() if "sport" in props and props["sport"] is not None else None
+
+        self.fromDate = props["fromDate"] if "fromDate" in props else None
+        self.toDate = props["toDate"] if "toDate" in props else None
+
+        self.fromDist_m = props["fromDist_m"] if "fromDist_m" in props and props["fromDist_m"] is not None else None
+        self.toDist_m = props["toDist_m"] if "toDist_m" in props and props["toDist_m"] is not None else None
+
+        self.location = props["location"] if "location" in props else None
+        self.radius_m = props["radius_m"] if "radius_m" in props and props["radius_m"] is not None else FilteredActivities.defaultLocationRadius_m
+
+        timestamps = []
+        for activity in activities:
+            summary = activity.summary()
+
+            if self.sport is not None and summary["sport"].casefold() != self.sport:
+                continue
+
+            if self.fromDate is not None and self.compare_timestamp(activity.time(), self.fromDate) < 0:
+                continue
+            if self.toDate is not None and self.compare_timestamp(activity.time(), self.toDate) > 0:
+                continue
+
+            if self.fromDist_m is not None and summary["distance_m"] < self.fromDist_m:
+                continue
+            if self.toDist_m is not None and summary["distance_m"] > self.toDist_m:
+                continue
+
+            if self.location is not None:
+                if summary["start_lat"] is None or summary["start_lng"] is None:
+                    continue
+                if self.haversine_m(summary["start_lat"], summary["start_lng"],
+                                    self.location[0], self.location[1]) > self.radius_m:
+                    continue
+
+            timestamps.append(activity.time())
+
+        super().__init__(activities, timestamps)
+
+    @property
+    def filterProperties(self):
+        props = dict()
+
+        if self.sport is not None:
+            props["sport"] = self.sport
+
+        if self.fromDate is not None:
+            props["fromDate"] = self.fromDate
+        if self.toDate is not None:
+            props["toDate"] = self.toDate
+
+        if self.fromDist_m is not None:
+            props["fromDist_m"] = self.fromDist_m
+        if self.toDist_m is not None:
+            props["toDist_m"] = self.toDist_m
+
+        if self.location is not None:
+            props["location"] = self.location
+            props["radius_m"] = self.radius_m
+
+        return props
+
 class LocationGroup(ActivitiesSubset):
     """One group of an ActivitiesGroupedByLocation: the activities assigned
     to it, plus its center (lat, lng, in degrees) - the start location of
@@ -2402,23 +2474,110 @@ EXTENSIONS = {
 ZIPPED_EXTENSIONS = {ext: cls for ext, cls in EXTENSIONS.items() if cls is not ZippedActivities}
 
 
+# XML root element namespaces, by the class that loads such a document.
+XML_NAMESPACES = {
+    TcxActivities.NS['tcx']: TcxActivities,
+    Logbook3Activities.NS['st']: Logbook3Activities,
+    AppleHealthActivity.NS['gpx']: AppleHealthActivity,
+}
+
+# Byte order marks an XML document may start with.
+XML_BOMS = (b'\xef\xbb\xbf', b'\xff\xfe', b'\xfe\xff')
+
+
+def _rewindable(stream):
+    """stream itself if it can seek, otherwise an in-memory copy of the
+    rest of it (io.BytesIO or io.StringIO), so that it can be peeked into
+    and then handed on from where it started.
+    """
+    try:
+        if stream.seekable():
+            return stream
+    except (AttributeError, ValueError):
+        pass
+    data = stream.read()
+    return io.StringIO(data) if isinstance(data, str) else io.BytesIO(data)
+
+
+def _xml_root_class(stream):
+    """The class (see XML_NAMESPACES) that loads the XML document in stream,
+    judging by its root element's namespace - None if it is none of them,
+    or not XML at all. Only reads up to the root element's start tag; the
+    caller rewinds stream afterwards.
+    """
+    try:
+        _, root = next(ET.iterparse(stream, events=('start',)))
+    except (ET.ParseError, StopIteration):
+        return None
+    namespace = root.tag[1:].split('}', 1)[0] if root.tag.startswith('{') else ''
+    return XML_NAMESPACES.get(namespace)
+
+
+def _stream_class(stream):
+    """The Activities class that loads the data in stream, an open binary
+    (or, for XML only, text) stream positioned at the start of the data:
+    - FIT: a 12- or 14-byte header with ".FIT" at offset 8;
+    - ZIP: starting with the "PK\\x03\\x04" (or, if empty, "PK\\x05\\x06")
+      signature;
+    - XML (optionally after a byte order mark and whitespace): TCX,
+      Logbook3 or GPX, depending on the root element's namespace.
+    Leaves stream at the position it started at. Raises ValueError if the
+    data is none of these.
+    """
+    start = stream.tell()
+    try:
+        head = stream.read(16)
+        if isinstance(head, str):
+            is_xml = head.lstrip('﻿ \t\r\n').startswith('<')
+        elif len(head) >= 12 and head[0] in (12, 14) and head[8:12] == b'.FIT':
+            return FitActivity
+        elif head[:4] in (b'PK\x03\x04', b'PK\x05\x06'):
+            return ZippedActivities
+        else:
+            is_xml = head.startswith(XML_BOMS) or head.lstrip(b' \t\r\n').startswith(b'<')
+        if is_xml:
+            stream.seek(start)
+            activity_class = _xml_root_class(stream)
+            if activity_class is not None:
+                return activity_class
+            raise ValueError(f'Unsupported XML document in {getattr(stream, "name", "stream")} '
+                             '(expected TCX, Logbook3 or GPX)')
+        raise ValueError(f'Unsupported data in {getattr(stream, "name", "stream")} '
+                         '(expected FIT, ZIP, TCX, Logbook3 or GPX)')
+    finally:
+        stream.seek(start)
+
+
 def open_activities(path, callback=None):
     """Return an instance of whichever Activities class matches path's
     extension (see EXTENSIONS: .fit / .zip / .tcx / .logbook3 / .gpx) - or, if
     path is a list of two or more paths, a MergedActivities combining all
     of their activities into a single timeline. A list of exactly one path
     is treated the same as passing that path directly.
+    path may also be an open stream (e.g. io.BytesIO, io.StringIO or a
+    file object), or a list may contain streams: then the format is told
+    from the data itself instead (see _stream_class) - FIT, ZIP, or XML
+    with a TCX, Logbook3 or GPX root element. A text stream can only hold
+    XML. A stream that cannot seek is read into memory first.
     callback: if not None, called with each Activity (wrapping the
     per-file container it was loaded into) as soon as it has been loaded -
     e.g. to report progress while a large file or archive loads. With
     several paths, an activity duplicated across files is reported for
     each file, though the merged timeline keeps only the first.
-    Raises ValueError for an unrecognized extension.
+    Raises ValueError for an unrecognized extension or stream content.
     """
     if isinstance(path, (list, tuple)):
         if len(path) == 1:
             return open_activities(path[0], callback)
         return MergedActivities([open_activities(p, callback) for p in path])
+
+    if not isinstance(path, (str, os.PathLike)):
+        stream = _rewindable(path)
+        activity_class = _stream_class(stream)
+        name = getattr(path, 'name', None)
+        if activity_class is ZippedActivities:
+            return activity_class(stream, callback=callback)
+        return activity_class(stream, name=name, callback=callback)
 
     ext = os.path.splitext(path)[1].lower()
     activity_class = EXTENSIONS.get(ext)

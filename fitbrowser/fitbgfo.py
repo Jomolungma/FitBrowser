@@ -43,9 +43,15 @@ class BgFileOpener:
         self.activityCallback = activityCallback
         self.fileCallback = fileCallback
         self.canceled = False
-        self.running = True
-        self.thread = threading.Thread(target=self.openActivities)
-        self.thread.start()
+        self.running = None
+        self.thread = None
+
+    def start(self):
+        if not self.running:
+            self.canceled = False
+            self.running = True
+            self.thread = threading.Thread(target=self.openActivities)
+            self.thread.start()
 
     def __del__(self):
         self.close()
@@ -84,7 +90,8 @@ class BgFileOpener:
 
         try:
             self.activities = fitact.open_activities(self.file, self.activityCallback)
-        except Exception:
+        except Exception as e:
+            print("Oops: " + str(e))
             self.openFinished(False)
             return
 
@@ -119,12 +126,26 @@ class BgFilesOpener:
         self.files = files
         self.activities = None
         self.canceled = False
-        self.running = True
+        self.running = False
         self.currentFile = None
         self.downloads = [None for i in range(len(files))]
         self.activityCallback = activityCallback
         self.fileCallback = fileCallback
-        self.startDownload()
+
+    def start(self):
+        if not self.running:
+            self.index = 0
+            self.activities = None
+            self.canceled = False
+            self.running = True
+            self.downloads = [None for i in range(len(self.files))]
+            self.startDownload()
+
+    def close(self):
+        if self.downloads is not None:
+            for download in self.downloads:
+                if download is not None:
+                    download.close()
 
     def __bool__(self):
         success = True
@@ -166,6 +187,7 @@ class BgFilesOpener:
         if (self.index < len(self.files)) and not self.canceled:
             file = self.files[self.index]
             self.downloads[self.index] = BgFileOpener(file, self.activityCallback, self.openFinished)
+            self.downloads[self.index].start()
         elif self.running:
             if bool(self):
                 self.activities = fitact.MergedActivities([sub.activities for sub in self.downloads])
@@ -182,8 +204,82 @@ class BgFilesOpener:
         if self.downloads[self.index] is None:
             return
         if self.downloads[self.index].done:
+            self.downloads[self.index].close()
             self.index += 1
             self.startDownload()
 
     def getCurrentName(self):
         return self.currentFile
+
+class BgLocationResolver:
+    """
+    For each location group, look up its location using the geonames
+    server. Call a callback for each location.
+    The geoLocator may be slow, since it does a network request.
+    When done, all locations are in the geoLocator's cache.
+    """
+
+    def __init__(self, locationGroups, geoLocator, locationCallback=None):
+        self.locationGroups = locationGroups
+        self.geoLocator = geoLocator
+        self.locationCallback = locationCallback
+        self.success = False
+        self.running = False
+        self.canceled = False
+        self.thread = None
+
+    def start(self):
+        if not self.running:
+            self.success = False
+            self.running = True
+            self.canceled = False
+            self.thread = None
+            self.thread = threading.Thread(target=self.resolveLocations)
+            self.thread.start()
+
+    def __del__(self):
+        self.close()
+
+    def __bool__(self):
+        return self.success
+
+    @property
+    def done(self):
+        return not self.running
+
+    def cancel(self):
+        self.canceled = True
+
+    def close(self):
+        if self.thread and self.thread != threading.current_thread():
+            self.thread.join()
+            self.thread = None
+
+    def wait(self):
+        if self.running:
+            self.close()
+
+    def resolveFinished(self, success):
+        self.success = success
+        self.running = False
+
+    def resolveLocations(self):
+        # pylint: disable=duplicate-code
+        for locationGroup in self.locationGroups:
+            try:
+                if self.geoLocator is not None:
+                    place = self.geoLocator.nearest_city(locationGroup.lat, locationGroup.lng)
+                else:
+                    place = None
+            except:
+                place = None
+
+            if place is not None:
+                location = f"{str(place[1])}, {str(place[0])}"
+            else:
+                location = f"{locationGroup.lat:.5f},{locationGroup.lng:.5f}"
+
+            if self.locationCallback is not None:
+                self.locationCallback(location)
+
+        self.resolveFinished(not self.canceled)
