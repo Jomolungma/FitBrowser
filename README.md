@@ -40,8 +40,9 @@ See below for more details.
 **Fit Browser** runs wherever Python is available, including on Linux,
 Windows, and MacOS.
 
-- On Windows, you can download and run the `fitbrowser.exe` executable
-  from the [latest release](https://github.com/Jomolungma/FitBrowser/releases/latest).
+- On Windows, you can download and run the `fitbrowser-<version>-windows.exe`
+executable from the
+[latest release](https://github.com/Jomolungma/FitBrowser/releases/latest).
 
 - On any platform (including on Windows, if you do not want to or are
   not allowed to run foreign-built executables), first install
@@ -192,8 +193,8 @@ be re-created from built-in default values.
 When installed from the Wheel or using pip, you also get the
 `fitbrowser-cli` command-line tool.
 
-`fitbrowser` can be used to run the web server from the command line.
-It also reads the `~/.fitBrowser` configuration file and therefore
+`fitbrowser-cli` can be used to run the web server from the command
+line. It also reads the `~/.fitBrowser` configuration file and therefore
 applies the same options configured in the GUI.
 
 # Issues
