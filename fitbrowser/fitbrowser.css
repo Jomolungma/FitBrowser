@@ -4,6 +4,15 @@
     height: 50vh;
 }
 
+#elevationProfile {
+    display: block;
+    width: 80%;
+    height: 20vh;
+    margin-left: auto;
+    margin-right: auto;
+    font-size: 16px;
+}
+
 #info {
     padding: 16px;
     font-size: 14px;

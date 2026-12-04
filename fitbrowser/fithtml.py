@@ -32,10 +32,11 @@ from os import path
 if __package__ == "fitbrowser":
     from . import fitact
     from . import fitcss
+    from . import fitelevation
 else:
     import fitact
     import fitcss
-
+    import fitelevation
 
 class FitHtmlFormatter:
     """
@@ -582,12 +583,19 @@ class FitHtmlFormatter:
             "<div id=\"map\"></div>" if self.googleMapsEnabled else "",
             "<div id=\"info\">"
         ]
-
         outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
-        self.generateActivitySplitsTable(self.activities[timestamp], outputFile)
+
+        self.generateActivitySplitsTable(activity, outputFile)
+
         htmlLines = [
             "</div>"
         ]
+
+        if activity.has_elevation_data():
+            timestampForLink = activity.time().isoformat()
+            htmlLines.append("<div>")
+            htmlLines.append("<img id=\"elevationProfile\" src=\"/activity/" + timestampForLink + ".svg\">")
+            htmlLines.append("</div>")
 
         outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
         htmlLines = self.htmlFooter()
@@ -731,6 +739,39 @@ class ResourceGenerator:
         binData = json.dumps(data, indent=2).encode("utf-8")
         outputFile.write(binData)
 
+    def elevationProfileFontSize(self):
+        """
+        The elevation profile's label size in pixels: the font-size of the
+        #elevationProfile rule in the style sheet, in px (or pt), else
+        fitelevation's default. The profile is an <img>, a document of its
+        own that the page's CSS doesn't apply to, so it's passed this way.
+        """
+        try:
+            # fitcss returns (not raises) KeyError for a missing property.
+            value = self.htmlFormatter.css["#elevationProfile"]["font-size"]
+        except (KeyError, TypeError):
+            value = None
+        if isinstance(value, str):
+            value = value.strip().lower()
+            factor = 1.0
+            if value.endswith("pt"):
+                value, factor = value[:-2], 4 / 3
+            elif value.endswith("px"):
+                value = value[:-2]
+            try:
+                size = float(value) * factor
+                if size > 0:
+                    return size
+            except ValueError:
+                pass
+        return fitelevation.FONT_SIZE
+
+    def copyActivityElevationProfile(self, timestamp, outputFile):
+        activity = self.activities[timestamp]
+        fontSize = self.elevationProfileFontSize()
+        svgData = fitelevation.elevation_profile_svg(activity, fontSize)
+        outputFile.write(svgData.encode())
+
     def makeGmApiKeyJson(self, outputFile):
         data = '{ "key": "' + self.config["googleMaps"]["apiKey"] + '" }'
         outputFile.write(data.encode())
@@ -760,7 +801,7 @@ class ResourceGenerator:
             if timestamp is None:
                 return False
             haveTimestamp = timestamp in self.activities
-            return haveTimestamp and name.endswith(".json")
+            return haveTimestamp and (name.endswith(".json") or name.endswith(".svg"))
         else:
             return False
 
@@ -778,3 +819,6 @@ class ResourceGenerator:
         elif name.startswith("activity/") and name.endswith(".json"):
             timestamp = self.getTimestampFromName(name)
             self.copyActivityJson(timestamp, outputFile)
+        elif name.startswith("activity/") and name.endswith(".svg"):
+            timestamp = self.getTimestampFromName(name)
+            self.copyActivityElevationProfile(timestamp, outputFile)

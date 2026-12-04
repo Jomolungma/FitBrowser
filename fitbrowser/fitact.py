@@ -274,6 +274,15 @@ class Activity:
             self._records = self.container.extract_records(self.timestamp)
         return self._records
 
+    def has_elevation_data(self):
+        """Whether at least one of records() has both an elevation (ele)
+        and a distance (distance_m) - exactly what an elevation profile
+        needs: fitelevation.elevation_profile_svg raises ValueError for
+        this activity if and only if this is False.
+        """
+        return any(record.get('ele') is not None and record.get('distance_m') is not None
+                   for record in self.records())
+
     def pauses(self):
         return self.container.extract_pauses(self.timestamp)
 

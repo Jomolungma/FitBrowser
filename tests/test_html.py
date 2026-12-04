@@ -10,6 +10,11 @@ def checkHtmlPage(rg, url):
     hp = html5lib.HTMLParser(strict=True)
     hp.parse(out)
 
+def checkSvg(rg, url):
+    out = io.BytesIO()
+    assert rg.hasFile(url)
+    rg.copyFile(url, out)
+    
 def test_ActivitiesOverview():
     rg = makeTestResourceGenerator()
     checkHtmlPage(rg, "/index.html")
@@ -38,4 +43,14 @@ def test_ActivityPages():
     for activity in rg.activities:
         count = count + 1
         checkHtmlPage(rg, f"/activity/{activity.time().isoformat()}.html")
+    assert count > 0
+
+def test_ElevationProfiles():
+    rg = makeTestResourceGenerator()
+    count = 0
+    for activity in rg.activities:
+        if not activity.has_elevation_data():
+            continue
+        count = count + 1
+        checkSvg(rg, f"/activity/{activity.time().isoformat()}.svg")
     assert count > 0
