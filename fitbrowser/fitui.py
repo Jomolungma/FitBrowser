@@ -865,6 +865,10 @@ class FitBrowser(tkinter.Frame):
         return tkinter.filedialog.askopenfilenames(title=title, filetypes=fileTypeSuggestion)
 
     def updateNumberOfActivities(self):
+        if self.app.activities is None:
+            self.numberOfActivities.set("")
+            self.numberOfLocations.set("")
+            return
         totalNumberOfActivities = len(self.app.unfilteredActivities)
         filteredNumberOfActivities = len(self.app.activities)
         numberOfLocations = len(self.app.groupedActivities)
