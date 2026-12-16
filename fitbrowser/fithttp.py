@@ -19,6 +19,7 @@
 Classes and functions related to the HTTP server.
 """
 
+import urllib
 import threading
 import http.server
 
@@ -26,6 +27,13 @@ class FitHttpRequestHandler(http.server.BaseHTTPRequestHandler):
     """
     HTTP request handler. Delegates to a callback class.
     """
+
+    #
+    # When receiving POST requests, do not accept more than this amount
+    # of data.
+    #
+
+    POST_MAX_LENGTH_BYTES = 10000
 
     # Pylint complains "number of parameters was 3 in base class and is
     # now 3 in overriding method." Huh?
@@ -35,6 +43,34 @@ class FitHttpRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         httpCode, httpHeaders = self.server.callback.getHttpHeaders(self.path)
+        self.send_response(httpCode)
+        if httpHeaders:
+            for header, value in httpHeaders.items():
+                self.send_header(header, value)
+        self.end_headers()
+        if httpCode == 200:
+            self.server.callback.getFile(self.path, self.wfile)
+
+    def getCgiData(self):
+        contentLength = int(self.headers['Content-Length'])
+        if contentLength <= 0 or contentLength >= FitHttpRequestHandler.POST_MAX_LENGTH_BYTES:
+            raise Exception(f"Invalid content length {contentLength} for POST request.")
+        postData = self.rfile.read(contentLength).decode("UTF-8")
+        values = dict()
+        for fieldData in postData.split("&"):
+            field, value = fieldData.split("=")
+            field = urllib.parse.unquote(field)
+            value = urllib.parse.unquote(value)
+            values[field.strip()] = value.strip()
+        return values
+
+    def do_POST(self):
+        try:
+            cgiDataFields = self.getCgiData()
+        except:
+            self.send_response(401)
+            return
+        httpCode, httpHeaders = self.server.callback.handlePost(self.path, cgiDataFields)
         self.send_response(httpCode)
         if httpHeaders:
             for header, value in httpHeaders.items():
@@ -101,3 +137,125 @@ class FitHttpServerManager():
         if not self.server:
             return None
         return "http://{0}:{1}/".format(self.config["hostName"], self.port)
+
+class QuietDownloadStatistics:
+    """
+    Statistics collector that does not do anything, i.e., it is quiet.
+    """
+
+    def start(self, fileName):
+        return self
+
+    def oops(self, message):
+        pass
+
+    def update(self, bytesServed):
+        pass
+
+    def finish(self, success):
+        pass
+
+class ConsoleDownloadStatisticsHelper:
+    """
+    Statistics collector that prints information to the console.
+    """
+
+    def __init__(self, fileName):
+        self.fileName = fileName
+
+    def update(self, bytesServed):
+        pass
+
+    def finish(self, success):
+        successOrFailure = "finished" if success else "failed"
+        print("Download of \"" + self.fileName + "\" " + successOrFailure + ".")
+
+class ConsoleDownloadStatistics:
+    """
+    Statistics collector that prints information to the console.
+    """
+
+    def start(self, fileName):
+        print("Starting download of \"" + fileName + "\".")
+        return ConsoleDownloadStatisticsHelper(fileName)
+
+    def oops(self, message):
+        print(message)
+
+class HttpHtmlGlue:
+    """
+    This class is the glue between the HTTP request handler, which serves
+    requests from the HTTP server, and the HTML resource generator, which
+    is responsible for producing HTML.
+    """
+
+    def __init__(self, resourceGenerator):
+        self.resourceGenerator = resourceGenerator
+        self.statisticsCollector = QuietDownloadStatistics()
+
+    def setStatisticsCollector(self, collector):
+        self.statisticsCollector = collector
+
+    def getHttpHeaders(self, httpPath):
+        path = urllib.parse.unquote(httpPath)
+        if path == "/":
+            return 301, {"Location": "index.html"}
+
+        if not self.hasFile(path):
+            self.statisticsCollector.oops("Requested file \"" + path + "\" is not available.")
+            return 404, None
+
+        contentType = self.getContentTypeFromFileName(path)
+        return 200, {"Content-Type": contentType}
+
+    def handlePost(self, httpPath, postData):
+        self.resourceGenerator.handlePost(httpPath, postData)
+        return 301, {"Location": "/index.html"}
+
+    def getFile(self, httpPath, wfile):
+        path = urllib.parse.unquote(httpPath)
+        updatecb = self.statisticsCollector.start(path)
+        try:
+            if self.resourceGenerator.hasFile(path):
+                self.resourceGenerator.copyFile(path, wfile, updatecb)
+            else:
+                updatecb.finish(False)
+                raise Exception("Oops: \"" + path + "\".")
+            updatecb.finish(True)
+        except ConnectionAbortedError:
+            updatecb.finish(False)
+        except ConnectionResetError:
+            updatecb.finish(False)
+
+    def hasFile(self, path):
+        if self.resourceGenerator.hasFile(path):
+            return True
+        return False
+
+    extToContentTypeMap = {
+        "html": "text/html; charset=utf-8",
+        "css":  "text/css; charset=utf-8",
+        "js":   "text/javascript; charset=utf-8",
+        "jpeg": "image/jpeg",
+        "jpg":  "image/jpeg",
+        "png":  "image/png",
+        "webp": "image/webp",
+        "svg":  "image/svg+xml",
+        "ogg":  "audio/ogg",
+        "opus": "audio/ogg",
+        "mp3":  "audio/mpeg",
+        "m4a":  "audio/mp4",
+        "mp4":  "video/mp4",
+        "mov":  "video/quicktime",
+        "pdf":  "application/pdf",
+        "json": "application/json"
+    }
+
+    def getContentTypeFromFileName(self, fileName):
+        lastDot = fileName.rfind(".")
+        if lastDot == -1:
+            return None
+        ext = fileName[lastDot+1:]
+        if ext in HttpHtmlGlue.extToContentTypeMap:
+            return HttpHtmlGlue.extToContentTypeMap[ext]
+        return "application/octet-stream"

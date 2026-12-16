@@ -16,7 +16,7 @@ def test_ActivitiesOverview():
 def test_ActivityRecords():
     rg = makeTestResourceGenerator()
     count = 0
-    for activity in rg.activities:
+    for activity in rg.model.activities:
         count = count + 1
         checkJson(rg, f"/activity/{activity.time().isoformat()}.json")
     assert count > 0

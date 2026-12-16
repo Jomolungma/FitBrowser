@@ -22,17 +22,17 @@ def test_ActivitiesOverview():
 def test_AnnualPages():
     rg = makeTestResourceGenerator()
     count = 0
-    year = rg.activities.calendar.getFirstYear()
+    year = rg.model.activities.calendar.getFirstYear()
     while year is not None:
         count = count + 1
         checkHtmlPage(rg, f"/{year:4d}.html")
-        year = rg.activities.calendar.getNextYear(year)
+        year = rg.model.activities.calendar.getNextYear(year)
     assert count > 0
 
 def test_LocationPages():
     rg = makeTestResourceGenerator()
     count = 0
-    for group in rg.groupedActivities:
+    for group in rg.model.groupedActivities:
         count = count + 1
         checkHtmlPage(rg, f"/location/{group.lat:.5f},{group.lng:.5f}.html")
     assert count > 0
@@ -40,7 +40,7 @@ def test_LocationPages():
 def test_ActivityPages():
     rg = makeTestResourceGenerator()
     count = 0
-    for activity in rg.activities:
+    for activity in rg.model.activities:
         count = count + 1
         checkHtmlPage(rg, f"/activity/{activity.time().isoformat()}.html")
     assert count > 0
@@ -48,7 +48,7 @@ def test_ActivityPages():
 def test_ElevationProfiles():
     rg = makeTestResourceGenerator()
     count = 0
-    for activity in rg.activities:
+    for activity in rg.model.activities:
         if not activity.has_elevation_data():
             continue
         count = count + 1

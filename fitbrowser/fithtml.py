@@ -25,7 +25,9 @@ import re
 import sys
 import html
 import json
+import math
 import pkgutil
+import calendar
 import datetime
 from os import path
 
@@ -51,9 +53,9 @@ class FitHtmlFormatter:
 
     cssUrl = "fitbrowser.css"
     lineTerminator = "\n"
-    regexForFileName = re.compile("/?([0-9]{4})-?([0-9]{2})?\\.html")
-    regexForLocation = re.compile("/?location/(([-+])?[0-9]+(.[0-9]+)?),(([-+])?[0-9]+(.[0-9]+)?)\\.html")
-    regexForActivity = re.compile("/?activity/([-+.:TZ0-9]+)\\.html")
+    regexForPeriod = re.compile("/?([0-9]{4})-?([0-9]{2})?(\\.[a-z]+)")
+    regexForLocation = re.compile("/?location/(([-+])?[0-9]+(.[0-9]+)?),(([-+])?[0-9]+(.[0-9]+)?)(\\.[a-z]+)")
+    regexForActivity = re.compile("/?activity/([-+.:TZ0-9]+)(\\.[a-z]+)")
 
     googleMapsIntegrationMagic = """
     <script>
@@ -78,23 +80,15 @@ class FitHtmlFormatter:
     </script>
     """
 
-    def __init__(self, config, activities, groupedActivities, geoLocator, groupRadiusKm, googleMapsEnabled):
+    def __init__(self, model):
+        self.model = model
         self.css = None
         self.formatForYear = "%Y"
         self.formatForMonth = "%B"
         self.formatForDay = "%B %d, %Y"
-        self.activities = activities
-        self.groupedActivities = groupedActivities
-        self.geoLocator = geoLocator
-        self.groupRadiusKm = groupRadiusKm
-        self.googleMapsEnabled = googleMapsEnabled
-        self.configure(config)
 
-    def configure(self, configData):
-        self.config = configData
-
-        if ("cssFileName" in self.config) and ("builtinCss" in self.config):
-            self.css = fitcss.makeCssProvider(self.config["cssFileName"], self.config["builtinCss"])
+        if ("cssFileName" in self.model.config["html"]) and ("builtinCss" in self.model.config["html"]):
+            self.css = fitcss.makeCssProvider(self.model.config["html"]["cssFileName"], self.model.config["html"]["builtinCss"])
         else:
             self.css = None
 
@@ -179,19 +173,33 @@ class FitHtmlFormatter:
         formattedDistance = f"{elapsedMeters/1000:.1f} km"
         return formattedDistance
 
-    def formatLocation(self, lat, lon):
-        if lat is None or lon is None:
+    def getLocationInfo(self, lat, lng):
+        if lat is None or lng is None:
             return None
-        if self.geoLocator is not None:
+        locationInfo = dict()
+        locationInfo["lat"] = lat
+        locationInfo["lng"] = lng
+        locationInfo["position"] = f"{lat:.5f},{lng:.5f}"
+
+        if self.model.geoLocator is not None:
             try:
-                place = self.geoLocator.nearest_city(lat, lon)
+                place = self.model.geoLocator.nearest_city(lat, lng)
             except:
                 place = None
         else:
             place = None
-        if not place:
-            return f"{lat:.5f},{lon:.5f}"
-        return f"{str(place[1])}, {str(place[0])}"
+
+        if place is not None:
+            locationInfo["country"] = place[0]
+            locationInfo["city"] = place[1]
+            locationInfo["name"] = f"{str(place[1])}, {str(place[0])}"
+        else:
+            locationInfo["name"] = locationInfo["position"]
+        return locationInfo
+
+    def formatLocation(self, lat, lng):
+        locationInfo = self.getLocationInfo(lat, lng)
+        return locationInfo["name"] if locationInfo is not None else None
 
     def printNavigationHeaders(self, lastTimestamp, thisTimestamp):
         htmlLines = []
@@ -215,7 +223,7 @@ class FitHtmlFormatter:
         if differentYear:
             if lastTimestamp:
                 htmlLines.append("</dl>")
-            htmlLines.append("<h2>")
+            htmlLines.append("<h2 id=\"" + self.anchorYear(thisTimestamp.year) + "\">")
             htmlLines.append(self.formatYear(thisTimestamp))
             htmlLines.append("</h2>")
 
@@ -249,17 +257,12 @@ class FitHtmlFormatter:
         htmlLines.append(f"{formattedDistance} {formattedSport} {formattedDuration}{formattedLocation}.")
         return FitHtmlFormatter.joinLines(htmlLines)
 
-    def cumulateActivitiesForMonth(self, year, month):
-        activityIndex = self.activities.findByTimestamp(datetime.date(year, month, 1))
-
+    def cumulateActivities(self, activities):
         activityCount = 0
         activitySports = dict()
-        activityLocations = fitact.LocationSet(self.groupRadiusKm)
+        activityLocations = fitact.LocationSet(self.model.config["groupRadiusKm"])
 
-        while activityIndex != -1 and activityIndex < len(self.activities):
-            act = self.activities[activityIndex]
-            if act.time().year != year or act.time().month != month:
-                break
+        for act in activities:
             activityCount += 1
             summary = act.summary()
             sport = summary["sport"]
@@ -273,7 +276,6 @@ class FitHtmlFormatter:
             if "start_lat" in summary and summary["start_lat"] is not None:
                 if "start_lng" in summary and summary["start_lng"] is not None:
                     activityLocations.add(summary["start_lat"], summary["start_lng"])
-            activityIndex += 1
 
         return {
             "count": activityCount,
@@ -281,73 +283,40 @@ class FitHtmlFormatter:
             "locations": activityLocations
         }
 
-    #
-    # Top-level index.html.
-    #
+    @staticmethod
+    def keyForSortedLocationsList(locationInfo):
+        if "country" in locationInfo and "city" in locationInfo:
+            return f"{locationInfo['country']},{locationInfo['city']}"
+        else:
+            return locationInfo["position"]
 
-    def generateIndexHtml(self, outputFile):
+    def makeSortedLocationList(self, positionList):
+        locationList = []
+        for lat, lng in positionList:
+            locationList.append(self.getLocationInfo(lat, lng))
+        locationList.sort(key=FitHtmlFormatter.keyForSortedLocationsList)
+        return locationList
+
+    def htmlOverviewTableRow(self, activities, labelHtml, anchor):
         htmlLines = [
-            "<!DOCTYPE html>",
-            "<html>",
-            "<head>",
-            f"<link rel=\"stylesheet\" href=\"/{FitHtmlFormatter.cssUrl}\">",
-            "<title>Activity Overview</title>"
+            "<tr class=\"overview\">",
+            "<td class=\"overview-date\">",
+            labelHtml,
+            "</td>"
         ]
 
-        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
-
-        if self.googleMapsEnabled:
-            outputFile.write(FitHtmlFormatter.googleMapsIntegrationMagic.encode())
-            outputFile.write(FitHtmlFormatter.overviewInitMagic.encode())
-
-        htmlLines = [
-            "</head>",
-            "<body>",
-            "<h1>Activity Overview</h1>",
-            "<div id=\"map\"></div>" if self.googleMapsEnabled else "",
-            "<div id=\"info\">"
-        ]
-
-        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
-
-        lastYear = None
-        thisYear, thisMonth = self.activities.calendar.getFirstMonth()
-
-        htmlLines = []
-        while thisMonth is not None:
-            differentYear = (lastYear is None) or (lastYear != thisYear)
-
-            if differentYear:
-                htmlLines.append("<h2>")
-                htmlLines.append("<a href=\"" + self.linkYear(thisYear) + "\">")
-                htmlLines.append(self.formatYear(datetime.date(thisYear, 1, 1)))
-                htmlLines.append("</a>")
-                htmlLines.append("</h2>")
-                htmlLines.append("<table class=\"overview\">")
-                htmlLines.append("<tr class=\"overview-row\">")
-                htmlLines.append("<th class=\"overview-month\">Month</th>")
-                htmlLines.append("<th class=\"overview-activities\">Activities</th>")
-                htmlLines.append("<th class=\"overview-locations\">Locations</th>")
-                htmlLines.append("</tr>")
-
-            monthlyData = self.cumulateActivitiesForMonth(thisYear, thisMonth)
-
-            htmlLines.append("<tr class=\"overview\">")
-            htmlLines.append("<td class=\"overview-month\">")
-            htmlLines.append("<a href=\"" + self.linkMonth(thisYear, thisMonth) + "\">")
-            htmlLines.append(self.formatMonth(datetime.date(thisYear, thisMonth, 1)))
-            htmlLines.append("</a>")
-            htmlLines.append("</td>")
+        if len(activities) != 0:
+            cumulatedData = self.cumulateActivities(activities)
 
             htmlLines.append("<td class=\"overview-activities\">")
             firstSport = True
             # pylint: disable=consider-iterating-dictionary
-            for sport in monthlyData["sports"].keys():
+            for sport in cumulatedData["sports"].keys():
                 if firstSport:
                     firstSport = False
                 else:
                     htmlLines.append("<br>")
-                sportData = monthlyData["sports"][sport]
+                sportData = cumulatedData["sports"][sport]
                 info = str(sportData["count"])
                 info += "x " + sport.capitalize()
 
@@ -361,33 +330,259 @@ class FitHtmlFormatter:
             htmlLines.append("</td>")
 
             locationList = ""
-            for lat, lng in monthlyData["locations"]:
+            for locationInfo in self.makeSortedLocationList(cumulatedData["locations"]):
                 if locationList != "":
                     locationList += "; "
-                locationList += f"<a href=\"/location/{lat:.5f},{lng:.5f}.html\">"
-                locationList += self.formatLocation(lat, lng)
+                locationList += f"<a href=\"/location/{locationInfo['position']}.html{anchor}\">"
+                locationList += locationInfo["name"]
                 locationList += "</a>"
             htmlLines.append("<td class=\"overview-activities\">" + locationList + "</td>")
-            htmlLines.append("</tr>")
+        else:
+            htmlLines.append("<td class=\"overview-activities\">None</td>")
+            htmlLines.append("<td class=\"overview-activities\"></td>")
 
-            lastYear = thisYear
-            thisYear, thisMonth = self.activities.calendar.getNextMonth(thisYear, thisMonth)
+        htmlLines.append("</tr>")
+        return htmlLines
 
-            if thisYear != lastYear:
-                htmlLines.append("</table>")
+    def htmlFilterLocations(self, currentFilterLocation=None):
+        locationNames = ["Anywhere"]
+        locationPositions = [""]
+        selectionFlags = [""]
+        foundSelectedItem = False
 
-        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+        positionsList = [[locationGroup.lat, locationGroup.lng] for locationGroup in self.model.groupedActivities]
+        for locationInfo in self.makeSortedLocationList(positionsList):
+            locationNames.append(locationInfo["name"])
+            locationPositions.append(locationInfo["position"])
 
-        if lastYear is None:
-            htmlLines = "<b>No activities.</b>"
-            outputFile.write(htmlLines.encode())
+            isSelectedItem = False
+            if currentFilterLocation is not None:
+                if math.isclose(locationInfo["lat"], currentFilterLocation[0], rel_tol=1e-5):
+                    if math.isclose(locationInfo["lng"], currentFilterLocation[1], rel_tol=1e-5):
+                        isSelectedItem = True
 
+            if isSelectedItem:
+                foundSelectedItem = True
+                selectionFlags.append(" selected")
+            else:
+                selectionFlags.append("")
+
+        if not foundSelectedItem:
+            selectionFlags[0] = " selected"
+
+        return locationNames, locationPositions, selectionFlags
+
+    def htmlFilter(self, showReset=True):
+        currentFilterProperties = self.model.filter if self.model.filter is not None else dict()
+
+        if "sport" in currentFilterProperties and currentFilterProperties["sport"] is not None:
+            selectedSport = currentFilterProperties["sport"].casefold()
+            selectedRunning = " selected" if selectedSport == "running" else ""
+            selectedCycling = " selected" if selectedSport == "cycling" else ""
+            selectedSwimming = " selected" if selectedSport == "swimming" else ""
+        else:
+            selectedRunning = ""
+            selectedCycling = ""
+            selectedSwimming = ""
+        selectedAny = " selected" if selectedRunning == "" and selectedCycling == "" and selectedSwimming == "" else ""
+
+        firstYear, firstMonth, firstDay = self.model.unfilteredActivities.calendar.getFirstDay()
+        minDate = f"{firstYear:04d}-{firstMonth:02d}-{firstDay:02d}"
+
+        if "fromDate" in currentFilterProperties and currentFilterProperties["fromDate"] is not None:
+            fromDate = currentFilterProperties["fromDate"].strftime("%Y-%m-%d")
+        else:
+            fromDate = minDate
+
+        lastYear, lastMonth, lastDay = self.model.unfilteredActivities.calendar.getLastDay()
+        maxDate = f"{lastYear:04d}-{lastMonth:02d}-{lastDay:02d}"
+
+        if "toDate" in currentFilterProperties and currentFilterProperties["toDate"] is not None:
+            toDate = currentFilterProperties["toDate"].strftime("%Y-%m-%d")
+        else:
+            toDate = maxDate
+
+        if "fromDist_m" in currentFilterProperties and currentFilterProperties["fromDist_m"] is not None:
+            fromDist = f"{currentFilterProperties["fromDist_m"]/1000:.1f}"
+        else:
+            fromDist = ""
+
+        if "toDist_m" in currentFilterProperties and currentFilterProperties["toDist_m"] is not None:
+            toDist = f"{currentFilterProperties["toDist_m"]/1000:.1f}"
+        else:
+            toDist = ""
+
+        filterLines = [
+            "<form action=\"/apply-filter\" method=\"post\">",
+            "<table class=\"filter\">",
+            "<tr class=\"filter\">",
+            "<th class=\"filter\">Sport</th>",
+            "<td class=\"filter\" colspan=\"3\">",
+            "  <select id=\"filter-sport\" name=\"sport\">",
+            f"    <option value=\"\"{selectedAny}>Any</option>",
+            f"    <option value=\"Running\"{selectedRunning}>Running</option>",
+            f"    <option value=\"Cycling\"{selectedCycling}>Cycling</option>",
+            f"    <option value=\"Swimming\"{selectedSwimming}>Swimming</option>",
+            "  </select>",
+            "</td>",
+            "</tr>",
+            "<tr class=\"filter\">",
+            "<th class=\"filter\">Date</th>",
+            "<td class=\"filter\">",
+            f"  <input type=\"date\" id=\"filter-from-date\" name=\"fromDate\" value=\"{fromDate}\" min=\"{minDate}\" max=\"{maxDate}\">",
+            "</td>",
+            "<th class=\"filter\">to</th>",
+            "<td class=\"filter\">",
+            f"  <input type=\"date\" id=\"filter-to-date\" name=\"toDate\" value=\"{toDate}\" min=\"{minDate}\" max=\"{maxDate}\">",
+            "</td>",
+            "</tr>",
+            "<tr class=\"filter\">",
+            "<th class=\"filter\">Distance</th>",
+            "<td class=\"filter\">",
+            f"  <input type=\"text\" id=\"filter-from-distance\" name=\"fromDist_km\" value=\"{fromDist}\">",
+            "km",
+            "</td>",
+            "<th class=\"filter\">to</th>",
+            "<td class=\"filter\">",
+            f"  <input type=\"text\" id=\"filter-to-distance\" name=\"toDist_km\" value=\"{toDist}\">",
+            "km",
+            "</td>",
+            "</tr>"
+        ]
+
+        withLocationOnlyChecked = " checked" if "withLocationOnly" in currentFilterProperties and currentFilterProperties["withLocationOnly"] else ""
+        currentFilterLocation = currentFilterProperties["location"] if "location" in currentFilterProperties else None
+        locationNames, locationPositions, selectionFlags = self.htmlFilterLocations(currentFilterLocation)
+
+        if "radius_m" in currentFilterProperties and currentFilterProperties["radius_m"] is not None:
+            radius = f"{currentFilterProperties["radius_m"]/1000:.1f}"
+        else:
+            radius = ""
+
+        filterLines.extend([
+            "<tr class=\"filter\">",
+            "<th class=\"filter\">Location</th>",
+            "<td class=\"filter\">",
+            "  <select id=\"filter-location\" name=\"location\">"
+        ])
+
+        # pylint: disable=consider-using-enumerate
+        for i in range(len(locationNames)):
+            filterLines.append(f"    <option value=\"{locationPositions[i]}\"{selectionFlags[i]}>{locationNames[i]}</option>")
+
+        filterLines.extend([
+            "  </select>",
+            "</td>",
+            "<th class=\"filter\">Radius</th>",
+            "<td class=\"filter\">",
+            f"  <input type=\"text\" id=\"filter-radius\" name=\"radius_km\" value=\"{radius}\"> km",
+            "</td>",
+            "</tr>",
+            "<tr class=\"filter\">",
+            "<th class=\"filter\"></th>",
+            "<td class=\"filter\" colspan=\"3\">",
+            f"  <input type=\"checkbox\" id=\"with-location-only\" name=\"withLocationOnly\" value=\"True\"{withLocationOnlyChecked}>"
+            "  <label for=\"with-location-only\">With Location Only</label>"
+            "</table>",
+            "<h2>",
+            "<button type=\"submit\" name=\"action\" value=\"apply\">Apply</button>",
+            "<button type=\"submit\" name=\"action\" value=\"reset\">Reset</button>" if showReset else "",
+            "</h2>",
+            "</form>"
+        ])
+
+        return FitHtmlFormatter.joinLines(filterLines)
+
+    def htmlResetFilter(self):
+        filterLines = [
+            "<form action=\"/reset-filter\" method=\"post\">",
+            "<input type=\"submit\" value=\"Reset Filter\">",
+            "</form>"
+        ]
+        return FitHtmlFormatter.joinLines(filterLines)
+
+    #
+    # Top-level index.html with all locations on a map and annual breakdowns.
+    #
+
+    def generateIndexHtml(self, outputFile):
+        googleMapsEnabled = self.model.config["googleMaps"]["enable"]
 
         htmlLines = [
-            "</div>"
+            "<!DOCTYPE html>",
+            "<html>",
+            "<head>",
+            f"<link rel=\"stylesheet\" href=\"/{FitHtmlFormatter.cssUrl}\">",
+            "<title>Activities Overview</title>"
         ]
 
         outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+
+        if googleMapsEnabled:
+            outputFile.write(FitHtmlFormatter.googleMapsIntegrationMagic.encode())
+            outputFile.write(FitHtmlFormatter.overviewInitMagic.encode())
+
+        htmlLines = [
+            "</head>",
+            "<body>",
+            "<h1>Activities Overview</h1>",
+            "<div id=\"map\"></div>" if googleMapsEnabled else "",
+            "<hr>",
+            "<div id=\"overview\">"
+            "<h1 class=\"overview\">Annual Overview</h1>"
+        ]
+
+        year = self.model.activities.calendar.getFirstYear()
+
+        if year is not None:
+            htmlLines.extend([
+                "<table class=\"overview\">",
+                "<tr class=\"overview-row\">",
+                "<th class=\"overview-date\">Year</th>",
+                "<th class=\"overview-activities\">Activities</th>",
+                "<th class=\"overview-locations\">Locations</th>",
+                "</tr>"
+            ])
+
+            while year <= self.model.activities.calendar.getLastYear():
+                activitiesThisYear = fitact.ActivitiesFilteredByDate(self.model.activities, datetime.date(year, 1, 1), datetime.date(year, 12, 31))
+                if len(activitiesThisYear) != 0:
+                    anchorYear = f"#{self.anchorYear(year)}"
+                    labelHtml = f"<a href=\"{self.linkYear(year)}\">{self.formatYear(datetime.date(year, 1, 1))}</a>"
+                    htmlLines.extend(self.htmlOverviewTableRow(activitiesThisYear, labelHtml, anchorYear))
+                year += 1
+
+            htmlLines.append("</table>")
+        else:
+            htmlLines = ["<b>No activities.</b>"]
+
+        htmlLines.append("</div>")
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+
+        htmlLines = [
+            "<hr>",
+            "<div id=\"filter\">",
+            "<h2>Filter</h2>",
+            "<p class=\"filter\">"
+        ]
+
+        totalNumberOfActivities = len(self.model.unfilteredActivities)
+        filteredNumberOfActivities = len(self.model.activities)
+
+        if filteredNumberOfActivities != totalNumberOfActivities:
+            htmlLines.append(f"Showing {filteredNumberOfActivities} of {totalNumberOfActivities} activities.")
+        else:
+            htmlLines.append(f"Showing {totalNumberOfActivities} activities.")
+
+        htmlLines.append("</p>")
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+
+        htmlLines = self.htmlFilter(self.model.is_filtered)
+        outputFile.write(htmlLines.encode())
+
+        htmlLines = ["</div>"]
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+
         htmlLines = self.htmlFooter()
         outputFile.write(htmlLines.encode())
 
@@ -396,21 +591,72 @@ class FitHtmlFormatter:
     #
 
     def generateAnnualPage(self, year, outputFile):
+        googleMapsEnabled = self.model.config["googleMaps"]["enable"]
         title = f"Activities in {year}"
-        htmlLines = self.htmlHeader(title)
-        outputFile.write(htmlLines.encode())
 
-        infoLines = []
-        infoLines.append("<h1 class=\"annual-title\">")
-        infoLines.append(title)
-        infoLines.append("</h1>")
-        outputFile.write(FitHtmlFormatter.joinLines(infoLines).encode())
+        htmlLines = [
+            "<!DOCTYPE html>",
+            "<html>",
+            "<head>",
+            f"<link rel=\"stylesheet\" href=\"/{FitHtmlFormatter.cssUrl}\">",
+            f"<title>{title}</title>"
+        ]
+
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+
+        if googleMapsEnabled:
+            outputFile.write(FitHtmlFormatter.googleMapsIntegrationMagic.encode())
+            outputFile.write(FitHtmlFormatter.overviewInitMagic.encode())
+
+        htmlLines = [
+            "</head>",
+            "<body>",
+            f"<h1>{title}</h1>",
+            "<div id=\"map\"></div>" if googleMapsEnabled else "",
+        ]
+
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+        activitiesThisYear = fitact.ActivitiesFilteredByDate(self.model.activities, datetime.date(year, 1, 1), datetime.date(year, 12, 31))
+
+        htmlLines = [
+            "<div id=\"overview\">",
+            "<h1 class=\"overview\">Monthly Overview</h1>"
+        ]
+
+        if len(activitiesThisYear) != 0:
+            htmlLines.extend([
+                "<table class=\"overview\">",
+                "<tr class=\"overview-row\">",
+                "<th class=\"overview-date\">Month</th>",
+                "<th class=\"overview-activities\">Activities</th>",
+                "<th class=\"overview-locations\">Locations</th>",
+                "</tr>"
+            ])
+
+            for month in range(1, 12):
+                lastDayOfTheMonth = calendar.monthrange(year, month)[1]
+                activitiesThisMonth = fitact.ActivitiesFilteredByDate(activitiesThisYear, datetime.date(year, month, 1), datetime.date(year, month, lastDayOfTheMonth))
+
+                if len(activitiesThisMonth) != 0:
+                    anchorMonth = f"#{self.anchorMonth(year, month)}"
+                    labelHtml = f"<a href=\"#{self.anchorMonth(year, month)}\">{self.formatMonth(datetime.date(year, month, 1))}</a>"
+                    htmlLines.extend(self.htmlOverviewTableRow(activitiesThisMonth, labelHtml, anchorMonth))
+
+            htmlLines.append("</table>")
+        else:
+            htmlLines = ["<b>No activities.</b>"]
+
+        htmlLines.append("</div>")
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
+
+        htmlLines = [
+            "<hr>",
+            "<h1 class=\"overview\">Details</h1>"
+        ]
+        outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
 
         lastActivityTimestamp = None
-        activityIndex = self.activities.findByTimestamp(datetime.date(year, 1, 1))
-
-        while activityIndex != -1 and activityIndex < len(self.activities):
-            activity = self.activities[activityIndex]
+        for activity in activitiesThisYear:
             summary = activity.summary()
             if activity.time().year != year:
                 break
@@ -422,11 +668,6 @@ class FitHtmlFormatter:
                 outputFile.write(htmlLines.encode())
 
             lastActivityTimestamp = activity.time()
-            activityIndex += 1
-
-        if lastActivityTimestamp is None:
-            htmlLines = "<b>No activities.</b>"
-            outputFile.write(htmlLines.encode())
 
         htmlLines = self.printNavigationHeaders(lastActivityTimestamp, None)
         outputFile.write(htmlLines.encode())
@@ -450,7 +691,7 @@ class FitHtmlFormatter:
         outputFile.write(FitHtmlFormatter.joinLines(infoLines).encode())
 
         lastActivityTimestamp = None
-        locationGroup = self.groupedActivities.find_by_location(lat, lon)
+        locationGroup = self.model.groupedActivities.find_by_location(lat, lon)
 
         if locationGroup is not None:
             for activity in locationGroup:
@@ -477,15 +718,16 @@ class FitHtmlFormatter:
         lastSplitRecord = activity.records()[0]
         lastSplitIndex = 0
 
-        infoLines = []
-        infoLines.append("<table class=\"activity\">")
-        infoLines.append("<tr class=\"activity-row\">")
-        infoLines.append("<th class=\"activity-distance\">Distance</th>")
-        infoLines.append("<th class=\"activity-time\">Time</th>")
-        infoLines.append("<th class=\"activity-split\">Split</th>")
-        infoLines.append("<th class=\"activity-elevation\">Elevation</th>")
-        infoLines.append("<th class=\"activity-heartrate\">Heart Rate</th>")
-        infoLines.append("</tr>")
+        infoLines = [
+            "<table class=\"activity\">",
+            "<tr class=\"activity-row\">",
+            "<th class=\"activity-distance\">Distance</th>",
+            "<th class=\"activity-time\">Time</th>",
+            "<th class=\"activity-split\">Split</th>",
+            "<th class=\"activity-elevation\">Elevation</th>",
+            "<th class=\"activity-heartrate\">Heart Rate</th>",
+            "</tr>"
+        ]
 
         #
         # Table rows with one row per kilometer.
@@ -503,13 +745,15 @@ class FitHtmlFormatter:
             elevationDifference = int(thisSplitRecord["ele"] - lastSplitRecord["ele"])
             averageHeartRate = activity.average_heart_rate(lastSplitIndex, thisSplitIndex)
             averageHeartRate = f"{averageHeartRate:.0f}" if averageHeartRate else ""
-            infoLines.append("<tr class=\"activity-row\">")
-            infoLines.append(f"<td class=\"activity-distance\">{int(splitPos/1000)}</td>")
-            infoLines.append(f"<td class=\"activity-time\">{formattedDuration}</td>")
-            infoLines.append(f"<td class=\"activity-split\">{formattedSplit}</td>")
-            infoLines.append(f"<td class=\"activity-elevation\">{elevationDifference:+d}</td>")
-            infoLines.append(f"<td class=\"activity-heartrate\">{averageHeartRate}</td>")
-            infoLines.append("</tr>")
+            infoLines.extend([
+                "<tr class=\"activity-row\">",
+                f"<td class=\"activity-distance\">{int(splitPos/1000)}</td>",
+                f"<td class=\"activity-time\">{formattedDuration}</td>",
+                f"<td class=\"activity-split\">{formattedSplit}</td>",
+                f"<td class=\"activity-elevation\">{elevationDifference:+d}</td>",
+                f"<td class=\"activity-heartrate\">{averageHeartRate}</td>",
+                "</tr>"
+            ])
             lastSplitRecord = thisSplitRecord
             lastSplitIndex = thisSplitIndex
             splitPos += 1000
@@ -525,13 +769,15 @@ class FitHtmlFormatter:
         elevationDifference = int(thisSplitRecord["ele"] - lastSplitRecord["ele"])
         averageHeartRate = activity.average_heart_rate(lastSplitIndex, -1)
         averageHeartRate = f"{averageHeartRate:.0f}" if averageHeartRate else ""
-        infoLines.append("<tr class=\"activity-row\">")
-        infoLines.append(f"<td class=\"activity-distance\">{(remainingDistance/1000):.2f}</td>")
-        infoLines.append(f"<td class=\"activity-time\">{formattedDuration}</td>")
-        infoLines.append(f"<td class=\"activity-split\">{formattedSplit}</td>")
-        infoLines.append(f"<td class=\"activity-elevation\">{elevationDifference:+d}</td>")
-        infoLines.append(f"<td class=\"activity-heartrate\">{averageHeartRate}</td>")
-        infoLines.append("</tr>")
+        infoLines.extend([
+            "<tr class=\"activity-row\">",
+            f"<td class=\"activity-distance\">{(remainingDistance/1000):.2f}</td>",
+            f"<td class=\"activity-time\">{formattedDuration}</td>",
+            f"<td class=\"activity-split\">{formattedSplit}</td>",
+            f"<td class=\"activity-elevation\">{elevationDifference:+d}</td>",
+            f"<td class=\"activity-heartrate\">{averageHeartRate}</td>",
+            "</tr>"
+        ])
 
         #
         # Table row with totals.
@@ -541,19 +787,23 @@ class FitHtmlFormatter:
         elevationDifference = int(activity.records()[-1]["ele"] - activity.records()[0]["ele"])
         averageHeartRate = activity.average_heart_rate(0, -1)
         averageHeartRate = f"{averageHeartRate:.0f}" if averageHeartRate else ""
-        infoLines.append("<tr class=\"activity-row\">")
-        infoLines.append(f"<td class=\"activity-distance\">{(summary['distance_m']/1000):.2f}</td>")
-        infoLines.append(f"<td class=\"activity-time\">{formattedDuration}</td>")
-        infoLines.append("<td class=\"activity-split\"></td>")
-        infoLines.append(f"<td class=\"activity-elevation\">{elevationDifference:+d}</td>")
-        infoLines.append(f"<td class=\"activity-heartrate\">{averageHeartRate}</td>")
-        infoLines.append("</tr>")
+        infoLines.extend([
+            "<tr class=\"activity-row\">",
+            f"<td class=\"activity-distance\">{(summary['distance_m']/1000):.2f}</td>",
+            f"<td class=\"activity-time\">{formattedDuration}</td>",
+            "<td class=\"activity-split\"></td>",
+            f"<td class=\"activity-elevation\">{elevationDifference:+d}</td>",
+            f"<td class=\"activity-heartrate\">{averageHeartRate}</td>",
+            "</tr>"
+        ])
 
         infoLines.append("</table>")
         outputFile.write(FitHtmlFormatter.joinLines(infoLines).encode())
 
     def generateActivityPage(self, timestamp, outputFile):
-        activity = self.activities[timestamp]
+        googleMapsEnabled = self.model.config["googleMaps"]["enable"]
+
+        activity = self.model.activities[timestamp]
         summary = activity.summary()
 
         title = summary["sport"].capitalize()
@@ -572,7 +822,7 @@ class FitHtmlFormatter:
 
         outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
 
-        if self.googleMapsEnabled:
+        if googleMapsEnabled:
             outputFile.write(FitHtmlFormatter.googleMapsIntegrationMagic.encode())
             outputFile.write(FitHtmlFormatter.activityInitMagic.encode())
 
@@ -580,7 +830,7 @@ class FitHtmlFormatter:
             "</head>",
             "<body>",
             f"<h1>{title}</h1>",
-            "<div id=\"map\"></div>" if self.googleMapsEnabled else "",
+            "<div id=\"map\"></div>" if googleMapsEnabled else "",
             "<div id=\"info\">"
         ]
         outputFile.write(FitHtmlFormatter.joinLines(htmlLines).encode())
@@ -619,20 +869,20 @@ class FitHtmlFormatter:
 
     def generateHtml(self, url, outputFile, updatecb=None):
         oops = False
-        fileNameMatch = FitHtmlFormatter.regexForFileName.match(url)
+        periodMatch = FitHtmlFormatter.regexForPeriod.match(url)
         locationMatch = FitHtmlFormatter.regexForLocation.match(url)
         activityMatch = FitHtmlFormatter.regexForActivity.match(url)
 
         if url in ("/index.html", "index.html"):
             self.generateIndexHtml(outputFile)
-        elif fileNameMatch and fileNameMatch[1]:
-            year = int(fileNameMatch[1])
+        elif periodMatch is not None and periodMatch[1]:
+            year = int(periodMatch[1])
             self.generateAnnualPage(year, outputFile)
-        elif locationMatch:
+        elif locationMatch is not None:
             lat = float(locationMatch[1])
             lon = float(locationMatch[4])
             self.generateLocationPage(lat, lon, outputFile)
-        elif activityMatch:
+        elif activityMatch is not None:
             timestamp = datetime.datetime.fromisoformat(activityMatch[1].replace('Z', '+00:00'))
             self.generateActivityPage(timestamp, outputFile)
         else:
@@ -660,12 +910,13 @@ class FitHtmlFormatter:
             return True
         elif self.isCssUrl(url):
             return True
-        elif FitHtmlFormatter.regexForFileName.match(url):
-            return True
-        elif FitHtmlFormatter.regexForLocation.match(url):
-            return True
-        elif FitHtmlFormatter.regexForActivity.match(url):
-            return True
+        elif self.isHtmlUrl(url):
+            if FitHtmlFormatter.regexForPeriod.match(url):
+                return True
+            elif FitHtmlFormatter.regexForLocation.match(url):
+                return True
+            elif FitHtmlFormatter.regexForActivity.match(url):
+                return True
         return False
 
     def copyFile(self, url, outputFile, updatecb=None):
@@ -686,17 +937,9 @@ class ResourceGenerator:
         "overview.js"
     ]
 
-    def __init__(self, activities, groupedActivities, config, geoLocator):
-        self.config = config
-        self.activities = activities
-        self.groupedActivities = groupedActivities
-        self.htmlFormatter = FitHtmlFormatter(
-            self.config["html"],
-            activities,
-            groupedActivities,
-            geoLocator,
-            self.config["groupRadiusKm"],
-            self.config["googleMaps"]["enable"])
+    def __init__(self, model):
+        self.model = model
+        self.htmlFormatter = FitHtmlFormatter(model)
         self.files = dict()
         for fileName in ResourceGenerator.fileList:
             self.loadFile(fileName)
@@ -718,12 +961,12 @@ class ResourceGenerator:
         if lastDot == -1:
             return None
         try:
-            return self.activities.parse_timestamp(name[:lastDot])
+            return self.model.activities.parse_timestamp(name[:lastDot])
         except:
             return None
 
     def copyActivityJson(self, timestamp, outputFile):
-        activity = self.activities[timestamp]
+        activity = self.model.activities[timestamp]
 
         summary = activity.summary()
         records = activity.records()
@@ -767,23 +1010,40 @@ class ResourceGenerator:
         return fitelevation.FONT_SIZE
 
     def copyActivityElevationProfile(self, timestamp, outputFile):
-        activity = self.activities[timestamp]
+        activity = self.model.activities[timestamp]
         fontSize = self.elevationProfileFontSize()
         svgData = fitelevation.elevation_profile_svg(activity, fontSize)
         outputFile.write(svgData.encode())
 
     def makeGmApiKeyJson(self, outputFile):
-        data = '{ "key": "' + self.config["googleMaps"]["apiKey"] + '" }'
+        data = '{ "key": "' + self.model.config["googleMaps"]["apiKey"] + '" }'
         outputFile.write(data.encode())
 
     def makeActivityMarkersJson(self, outputFile):
         markers = []
-        for group in self.groupedActivities:
+        for group in self.model.groupedActivities:
             marker = group.describe()
             marker["url"] = f'/location/{group.lat:.5f},{group.lng:.5f}.html'
             markers.append(marker)
         binData = json.dumps(markers, indent=2).encode("utf-8")
         outputFile.write(binData)
+
+    def makeAnnualActivityMarkersJson(self, outputFile, year):
+        markers = []
+        activitiesThisYear = fitact.ActivitiesFilteredByDate(self.model.activities, datetime.date(year, 1, 1), datetime.date(year, 12, 31))
+        groupedActivitiesThisYear = fitact.ActivitiesGroupedByLocation(activitiesThisYear, self.model.config["groupRadiusKm"])
+        for group in groupedActivitiesThisYear:
+            marker = group.describe()
+            marker["url"] = f'/location/{group.lat:.5f},{group.lng:.5f}.html'
+            markers.append(marker)
+        binData = json.dumps(markers, indent=2).encode("utf-8")
+        outputFile.write(binData)
+
+    def isJsonUrl(self, url):
+        return url.endswith(".json")
+
+    def isSvgUrl(self, url):
+        return url.endswith(".svg")
 
     def hasFile(self, name):
         if ((len(name) >= 2) and (name[0] == "/")):
@@ -792,20 +1052,29 @@ class ResourceGenerator:
             return True
         elif self.htmlFormatter.hasFile(name):
             return True
-        elif name.endswith("gmapikey.json"):
-            return True
-        elif name.endswith("index.json"):
-            return True
-        elif name.startswith("activity/"):
-            timestamp = self.getTimestampFromName(name)
-            if timestamp is None:
-                return False
-            haveTimestamp = timestamp in self.activities
-            return haveTimestamp and (name.endswith(".json") or name.endswith(".svg"))
-        else:
-            return False
+        elif self.isJsonUrl(name):
+            if name.endswith("gmapikey.json"):
+                return True
+            elif name.endswith("index.json"):
+                return True
+            elif FitHtmlFormatter.regexForPeriod.match(name):
+                return True
+            elif FitHtmlFormatter.regexForLocation.match(name):
+                return True
+            elif FitHtmlFormatter.regexForActivity.match(name):
+                if self.isJsonUrl(name) or self.isSvgUrl(name):
+                    if self.getTimestampFromName(name):
+                        return True
+        elif self.isSvgUrl(name):
+            if FitHtmlFormatter.regexForActivity.match(name):
+                if self.getTimestampFromName(name):
+                    return True
+        return False
 
     def copyFile(self, name, outputFile, updatecb=None):
+        periodMatch = FitHtmlFormatter.regexForPeriod.match(name)
+        activityMatch = FitHtmlFormatter.regexForActivity.match(name)
+
         if ((len(name) >= 2) and (name[0] == "/")):
             name = name[1:]
         if name in self.files:
@@ -816,9 +1085,60 @@ class ResourceGenerator:
             self.makeGmApiKeyJson(outputFile)
         elif name.endswith("index.json"):
             self.makeActivityMarkersJson(outputFile)
-        elif name.startswith("activity/") and name.endswith(".json"):
+        elif periodMatch is not None and self.isJsonUrl(name):
+            year = int(periodMatch[1])
+            self.makeAnnualActivityMarkersJson(outputFile, year)
+        elif activityMatch is not None:
             timestamp = self.getTimestampFromName(name)
-            self.copyActivityJson(timestamp, outputFile)
-        elif name.startswith("activity/") and name.endswith(".svg"):
-            timestamp = self.getTimestampFromName(name)
-            self.copyActivityElevationProfile(timestamp, outputFile)
+            if self.isJsonUrl(name):
+                self.copyActivityJson(timestamp, outputFile)
+            elif self.isSvgUrl(name):
+                self.copyActivityElevationProfile(timestamp, outputFile)
+
+    def postDataHasField(self, postData, field):
+        return (field in postData) and (postData[field] is not None) and (postData[field] != "")
+
+    def filterPropsFromPostData(self, postData):
+        filterProperties = dict()
+        if self.postDataHasField(postData, "sport"):
+            filterProperties["sport"] = postData["sport"]
+        if self.postDataHasField(postData, "fromDate"):
+            try:
+                filterProperties["fromDate"] = datetime.datetime.strptime(postData["fromDate"], "%Y-%m-%d").date()
+            except:
+                pass
+        if self.postDataHasField(postData, "toDate"):
+            try:
+                filterProperties["toDate"] = datetime.datetime.strptime(postData["toDate"], "%Y-%m-%d").date()
+            except:
+                pass
+        if self.postDataHasField(postData, "fromDist_km"):
+            try:
+                filterProperties["fromDist_m"] = 1000 * float(postData["fromDist_km"])
+            except:
+                pass
+        if self.postDataHasField(postData, "toDist_km"):
+            try:
+                filterProperties["toDist_m"] = 1000 * float(postData["toDist_km"])
+            except:
+                pass
+        if self.postDataHasField(postData, "withLocationOnly") and postData["withLocationOnly"] == "True":
+            filterProperties["withLocationOnly"] = True
+        if self.postDataHasField(postData, "location"):
+            try:
+                lat, lon = postData["location"].split(",")
+                filterProperties["location"] = [float(lat), float(lon)]
+            except:
+                pass
+        if self.postDataHasField(postData, "radius_km"):
+            try:
+                filterProperties["radius_m"] = 1000 * float(postData["radius_km"])
+            except:
+                pass
+
+        return filterProperties if len(filterProperties) > 0 else None
+
+    def handlePost(self, httpPath, postData):
+        applyFilter = "action" not in postData or postData["action"] == "apply"
+        filterProperties = self.filterPropsFromPostData(postData) if applyFilter else None
+        self.model.filter = filterProperties

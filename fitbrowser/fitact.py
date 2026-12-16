@@ -2230,6 +2230,7 @@ class FilteredActivities(ActivitiesSubset):
         self.fromDist_m = props["fromDist_m"] if "fromDist_m" in props and props["fromDist_m"] is not None else None
         self.toDist_m = props["toDist_m"] if "toDist_m" in props and props["toDist_m"] is not None else None
 
+        self.withLocationOnly = props["withLocationOnly"] if "withLocationOnly" in props else None
         self.location = props["location"] if "location" in props else None
         self.radius_m = props["radius_m"] if "radius_m" in props and props["radius_m"] is not None else FilteredActivities.defaultLocationRadius_m
 
@@ -2249,6 +2250,10 @@ class FilteredActivities(ActivitiesSubset):
                 continue
             if self.toDist_m is not None and summary["distance_m"] > self.toDist_m:
                 continue
+
+            if self.withLocationOnly is not None and self.withLocationOnly:
+                if summary["start_lat"] is None or summary["start_lng"] is None:
+                    continue
 
             if self.location is not None:
                 if summary["start_lat"] is None or summary["start_lng"] is None:
@@ -2277,6 +2282,9 @@ class FilteredActivities(ActivitiesSubset):
             props["fromDist_m"] = self.fromDist_m
         if self.toDist_m is not None:
             props["toDist_m"] = self.toDist_m
+
+        if self.withLocationOnly is not None:
+            props["withLocationOnly"] = self.withLocationOnly
 
         if self.location is not None:
             props["location"] = self.location

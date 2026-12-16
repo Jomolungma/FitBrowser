@@ -57,7 +57,7 @@ class FitConfig:
 
     defaultConfig = {
         "autostart": False,
-        "autoopen": False,
+        "autoopen": True,
         "withLocationOnly": False,
         "groupRadiusKm": 10.0,
         "html": {

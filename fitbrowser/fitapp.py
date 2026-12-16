@@ -23,7 +23,7 @@ and HTTP serving -- everything except the user interface.
 """
 
 import time
-import urllib.parse
+import webbrowser
 
 if __package__ == "fitbrowser":
     from . import fitact
@@ -40,140 +40,86 @@ else:
     import fitgeo
     import fithtml
 
-class QuietDownloadStatistics:
+class Model:
     """
-    Statistics collector that does not do anything, i.e., it is quiet.
-    """
-
-    def start(self, fileName):
-        return self
-
-    def oops(self, message):
-        pass
-
-    def update(self, bytesServed):
-        pass
-
-    def finish(self, success):
-        pass
-
-class ConsoleDownloadStatisticsHelper:
-    """
-    Statistics collector that prints information to the console.
-    """
-
-    def __init__(self, fileName):
-        self.fileName = fileName
-
-    def update(self, bytesServed):
-        pass
-
-    def finish(self, success):
-        successOrFailure = "finished" if success else "failed"
-        print("Download of \"" + self.fileName + "\" " + successOrFailure + ".")
-
-class ConsoleDownloadStatistics:
-    """
-    Statistics collector that prints information to the console.
-    """
-
-    def start(self, fileName):
-        print("Starting download of \"" + fileName + "\".")
-        return ConsoleDownloadStatisticsHelper(fileName)
-
-    def oops(self, message):
-        print(message)
-
-class HttpHtmlGlue:
-    """
-    This class is the glue between the message container, which stores messages,
-    the HTML formatter, which is responsible for the conversion of messages to
-    HTML, and the HTTP request handler, wich serves requests from the HTTP server.
-    """
-
-    def __init__(self, resourceGenerator):
-        self.resourceGenerator = resourceGenerator
-        self.statisticsCollector = QuietDownloadStatistics()
-
-    def setStatisticsCollector(self, collector):
-        self.statisticsCollector = collector
-
-    def getHttpHeaders(self, httpPath):
-        path = urllib.parse.unquote(httpPath)
-        if path == "/":
-            return 301, {"Location": "index.html"}
-
-        if not self.hasFile(path):
-            self.statisticsCollector.oops("Requested file \"" + path + "\" is not available.")
-            return 404, None
-
-        contentType = self.getContentTypeFromFileName(path)
-        return 200, {"Content-Type": contentType}
-
-    def getFile(self, httpPath, wfile):
-        path = urllib.parse.unquote(httpPath)
-        updatecb = self.statisticsCollector.start(path)
-        try:
-            if self.resourceGenerator.hasFile(path):
-                self.resourceGenerator.copyFile(path, wfile, updatecb)
-            else:
-                updatecb.finish(False)
-                raise Exception("Oops: \"" + path + "\".")
-            updatecb.finish(True)
-        except ConnectionAbortedError:
-            updatecb.finish(False)
-        except ConnectionResetError:
-            updatecb.finish(False)
-
-    def hasFile(self, path):
-        if self.resourceGenerator.hasFile(path):
-            return True
-        return False
-
-    extToContentTypeMap = {
-        "html": "text/html; charset=utf-8",
-        "css":  "text/css; charset=utf-8",
-        "js":   "text/javascript; charset=utf-8",
-        "jpeg": "image/jpeg",
-        "jpg":  "image/jpeg",
-        "png":  "image/png",
-        "webp": "image/webp",
-        "svg":  "image/svg+xml",
-        "ogg":  "audio/ogg",
-        "opus": "audio/ogg",
-        "mp3":  "audio/mpeg",
-        "m4a":  "audio/mp4",
-        "mp4":  "video/mp4",
-        "mov":  "video/quicktime",
-        "pdf":  "application/pdf",
-        "json": "application/json"
-    }
-
-    def getContentTypeFromFileName(self, fileName):
-        lastDot = fileName.rfind(".")
-        if lastDot == -1:
-            return None
-        ext = fileName[lastDot+1:]
-        if ext in HttpHtmlGlue.extToContentTypeMap:
-            return HttpHtmlGlue.extToContentTypeMap[ext]
-        return "application/octet-stream"
-
-class App:
-    """
-    This class does everything but the UI, i.e., it is the model in MVC terms.
+    This class encapsulates all activity data, i.e., it is the model in MVC terms.
     """
 
     def __init__(self, useConfigFile=True, configFile=None):
-        self.running = False
         self.unfilteredActivities = None
         self.filteredActivities = None
         self.groupedActivities = None
+        self.config = fitconfig.FitConfig(useConfigFile, configFile)
+
+    @property
+    def is_filtered(self):
+        return self.filteredActivities is not None
+
+    def reset(self):
+        self.activities = None
+
+    @property
+    def activities(self):
+        return self.filteredActivities if self.is_filtered else self.unfilteredActivities
+
+    @activities.setter
+    def activities(self, value):
+        self.filteredActivities = None
+
+        if value is not None and self.config["withLocationOnly"] is True:
+            self.unfilteredActivities = fitact.ActivitiesFilteredWithLocationOnly(value)
+        else:
+            self.unfilteredActivities = value
+
+        if value is not None:
+            self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+        else:
+            self.groupedActivities = None
+
+    @property
+    def geoLocator(self):
+        return fitgeo.NearestCity(self.config)
+
+    @property
+    def filter(self):
+        if isinstance(self.filteredActivities, fitact.FilteredActivities):
+            return self.filteredActivities.filterProperties
+        else:
+            return None
+
+    @filter.setter
+    def filter(self, filterProperties):
+        if self.activities is None:
+            return
+        if filterProperties is None:
+            self.filteredActivities = None
+        else:
+            if isinstance(self.activities, fitact.FilteredActivities):
+                self.filteredActivities = None
+            self.filteredActivities = fitact.FilteredActivities(self.activities, filterProperties)
+        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+
+    def applyWithLocationOnly(self):
+        if self.activities is None:
+            return
+        if isinstance(self.activities, fitact.ActivitiesFilteredWithLocationOnly):
+            return
+        self.filteredActivities = fitact.ActivitiesFilteredWithLocationOnly(self.activities)
+        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+
+class App:
+    """
+    This class does everything but the UI.
+    """
+
+    def __init__(self, useConfigFile=True, configFile=None):
+        self.model = Model(useConfigFile, configFile)
+        self.running = False
         self.httpHtmlGlue = None
         self.httpServerManager = None
         self.httpBackend = None
         self.statisticsCollector = None
         self.resourceGenerator = None
-        self.config = fitconfig.FitConfig(useConfigFile, configFile)
 
     def __del__(self):
         self.stop()
@@ -182,27 +128,15 @@ class App:
     def url(self):
         return self.httpServerManager.url
 
-    @property
-    def is_filtered(self):
-        return self.filteredActivities
-
-    @property
-    def activities(self):
-        return self.filteredActivities if self.filteredActivities is not None else self.unfilteredActivities
-
-    @property
-    def geoLocator(self):
-        return fitgeo.NearestCity(self.config)
-
     def setStatisticsCollector(self, collector):
         self.statisticsCollector = collector
 
     def configure(self, configData):
-        self.config.load()
-        self.config.merge(configData)
+        self.model.config.load()
+        self.model.config.merge(configData)
 
     def updateConfiguration(self):
-        self.config.save()
+        self.model.config.save()
 
     def open(self, files):
         activities = fitact.open_activities(files)
@@ -210,49 +144,25 @@ class App:
 
     def setActivities(self, activities):
         self.stop()
-        self.filteredActivities = None
-        self.unfilteredActivities = activities
-        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+        self.model.activities = activities
 
     def close(self):
         self.stop()
-        self.filteredActivities = None
-        self.unfilteredActivities = None
-        self.groupedActivities = None
-
-    def applyFilter(self, filterProperties):
-        if self.activities is None:
-            return
-        if isinstance(self.activities, fitact.FilteredActivities):
-            self.filteredActivities = None
-        self.filteredActivities = fitact.FilteredActivities(self.activities, filterProperties)
-        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
-
-    def filterWithLocationOnly(self):
-        if self.activities is None:
-            return
-        if isinstance(self.activities, fitact.ActivitiesFilteredWithLocationOnly):
-            return
-        self.filteredActivities = fitact.ActivitiesFilteredWithLocationOnly(self.activities)
-        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
-
-    def resetFilter(self):
-        self.filteredActivities = None
-        self.groupedActivities = fitact.ActivitiesGroupedByLocation(self.activities, self.config["groupRadiusKm"])
+        self.model.reset()
 
     def startHttpServer(self):
         if self.httpServerManager:
             return
-        self.resourceGenerator = fithtml.ResourceGenerator(self.activities, self.groupedActivities, self.config, self.geoLocator)
-        self.httpBackend = HttpHtmlGlue(self.resourceGenerator)
+        self.resourceGenerator = fithtml.ResourceGenerator(self.model)
+        self.httpBackend = fithttp.HttpHtmlGlue(self.resourceGenerator)
         if self.statisticsCollector:
             self.httpBackend.setStatisticsCollector(self.statisticsCollector)
         self.httpServerManager = fithttp.FitHttpServerManager(self.httpBackend)
-        self.httpServerManager.configure(self.config["http"])
+        self.httpServerManager.configure(self.model.config["http"])
         self.httpServerManager.start()
 
     def start(self):
-        if self.activities is None:
+        if self.model.activities is None:
             return
         self.running = True
         self.startHttpServer()
@@ -352,14 +262,19 @@ def run(activityFiles=None, useConfigFile=True, configFile=None, verbosity=0):
         raise Exception("No activity files provided.")
     app = App(useConfigFile, configFile)
     if verbosity > 0:
-        app.setStatisticsCollector(ConsoleDownloadStatistics())
+        app.setStatisticsCollector(fithttp.ConsoleDownloadStatistics())
     cfo = ConsoleFileOpener(activityFiles, verbosity)
     activities = cfo.run()
     app.setActivities(activities)
-    clr = ConsoleLocationResolver(app.groupedActivities, app.geoLocator, verbosity)
+    clr = ConsoleLocationResolver(app.model.groupedActivities, app.model.geoLocator, verbosity)
     clr.run()
     app.start()
-    print("Running at \"" + app.url + "\".")
+    if app.model.config["autoopen"]:
+        print("Opening browser for \"" + app.url + "\".")
+        webbrowser.open(app.url)
+    else:
+        print("Running at \"" + app.url + "\".")
+
     try:
         while True:
             time.sleep(1000)

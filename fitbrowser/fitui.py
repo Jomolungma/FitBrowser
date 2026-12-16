@@ -214,9 +214,9 @@ class ApplyFilter(tkinter.Toplevel):
         distToLabel = ttk.Label(distFrame, text="to", font=self.parent.defaultFont)
         distToEntry = ttk.Entry(distFrame, width=16, textvariable=self.toDistVar)
         distLabel.pack(side="left", padx=10)
-        distFromEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        distFromEntry.pack(side="left", fill="x", expand="yes", padx=3)
         distToLabel.pack(side="left", padx=5)
-        distToEntry.pack(side="left", fill="x", expand="yes", padx=10)
+        distToEntry.pack(side="left", fill="x", expand="yes", padx=5)
         distFrame.pack(side="top", fill="x")
 
         locationFrame = ttk.Frame(self)
@@ -266,8 +266,8 @@ class ApplyFilter(tkinter.Toplevel):
         if "location" in filterProperties and filterProperties["location"] is not None:
             found=False
             for i in range(1,len(self.locationPositions)):
-                if math.isclose(self.locationPositions[i][0], filterProperties["location"][0]):
-                    if math.isclose(self.locationPositions[i][1], filterProperties["location"][1]):
+                if math.isclose(self.locationPositions[i][0], filterProperties["location"][0], rel_tol=1e-5):
+                    if math.isclose(self.locationPositions[i][1], filterProperties["location"][1], rel_tol=1e-5):
                         self.widgets["locationCombo"].current(i)
                         found=True
             if not found:
@@ -276,12 +276,12 @@ class ApplyFilter(tkinter.Toplevel):
             self.radiusVar.set(f"{filterProperties["radius_m"]/1000:.1f}")
 
     def updateFromAndToDates(self):
-        if len(self.app.activities) == 0:
+        if len(self.app.model.activities) == 0:
             self.fromDateVar.set("")
             self.toDateVar.set("")
             return
-        firstYear, firstMonth, firstDay = self.app.activities.calendar.getFirstDay()
-        lastYear, lastMonth, lastDay = self.app.activities.calendar.getLastDay()
+        firstYear, firstMonth, firstDay = self.app.model.activities.calendar.getFirstDay()
+        lastYear, lastMonth, lastDay = self.app.model.activities.calendar.getLastDay()
         self.fromDateVar.set("{0:04d}-{1:02d}-{2:02d}".format(firstYear, firstMonth, firstDay))
         self.toDateVar.set("{0:04d}-{1:02d}-{2:02d}".format(lastYear, lastMonth, lastDay))
 
@@ -290,8 +290,8 @@ class ApplyFilter(tkinter.Toplevel):
         self.locationNames = [""]
         self.locationPositions = [None]
 
-        geoLocator = self.app.geoLocator
-        for locationGroup in self.app.groupedActivities:
+        geoLocator = self.app.model.geoLocator
+        for locationGroup in self.app.model.groupedActivities:
             try:
                 place = geoLocator.nearest_city(locationGroup.lat, locationGroup.lng)
             except:
@@ -304,7 +304,7 @@ class ApplyFilter(tkinter.Toplevel):
             self.locationPositions.append((locationGroup.lat, locationGroup.lng))
             self.locationNames.append(location)
 
-        self.radiusVar.set(str(self.app.groupedActivities.distance_km))
+        self.radiusVar.set(str(self.app.model.groupedActivities.distance_km))
         self.widgets["locationCombo"].configure(values=self.locationNames)
 
     def getDateFromEntry(self, label, name):
@@ -619,7 +619,6 @@ class FitBrowser(tkinter.Frame):
         self.app = fitapp.App(useConfigFile, configFile)
         self.autostart = tkinter.BooleanVar()
         self.autoopen = tkinter.BooleanVar()
-        self.filterBySport = tkinter.StringVar()
         self.withLocationOnly = tkinter.BooleanVar()
         self.builtinCss = tkinter.BooleanVar()
         self.googleMapsEnable = tkinter.BooleanVar()
@@ -638,7 +637,6 @@ class FitBrowser(tkinter.Frame):
         self.setupDnd()
         self.updateUiConfigurationFromApp()
         self.updateWidgets()
-        self.filterBySport.trace_add("write", self.filterBySportCallback)
         self.withLocationOnly.trace_add("write", self.withLocationOnlyCallback)
         self.googleMapsEnable.trace_add("write", self.googleMapsEnableCallback)
         self.geonamesEnable.trace_add("write", self.geonamesEnableCallback)
@@ -761,7 +759,7 @@ class FitBrowser(tkinter.Frame):
 
     @property
     def loaded(self):
-        return self.app.activities is not None
+        return self.app.model.activities is not None
 
     @property
     def running(self):
@@ -803,7 +801,7 @@ class FitBrowser(tkinter.Frame):
             self.top.dnd_bind("<<Drop>>", self.filesDropped)
 
     def updateUiConfigurationFromApp(self):
-        config = self.app.config
+        config = self.app.model.config
         self.autostart.set(config["autostart"])
         self.autoopen.set(config["autoopen"])
         self.withLocationOnly.set(config["withLocationOnly"])
@@ -812,7 +810,7 @@ class FitBrowser(tkinter.Frame):
         self.geonamesEnable.set(config["geonames"]["enable"])
 
     def updateAppConfigurationFromUi(self):
-        config = self.app.config
+        config = self.app.model.config
         config["autostart"] = self.autostart.get()
         config["autoopen"] = self.autoopen.get()
         config["withLocationOnly"] = self.withLocationOnly.get()
@@ -846,7 +844,7 @@ class FitBrowser(tkinter.Frame):
         self.updateServerMenuItemState("Stop", self.running)
         self.updateServerMenuItemState("Copy URL to Clipboard", havePyperClip and self.running)
         self.updateServerMenuItemState("Open URL in Browser", self.running)
-        self.updateMenuBarItemState("Filter", self.loaded and not self.running)
+        self.updateMenuBarItemState("Filter", self.loaded)
         self.updateMenuBarItemState("Options", not self.running)
 
         loadedBackground = "#00ff00" if self.loaded else self.widgets["statusLoaded"].configure()["background"][3]
@@ -865,13 +863,13 @@ class FitBrowser(tkinter.Frame):
         return tkinter.filedialog.askopenfilenames(title=title, filetypes=fileTypeSuggestion)
 
     def updateNumberOfActivities(self):
-        if self.app.activities is None:
+        if self.app.model.activities is None:
             self.numberOfActivities.set("")
             self.numberOfLocations.set("")
             return
-        totalNumberOfActivities = len(self.app.unfilteredActivities)
-        filteredNumberOfActivities = len(self.app.activities)
-        numberOfLocations = len(self.app.groupedActivities)
+        totalNumberOfActivities = len(self.app.model.unfilteredActivities)
+        filteredNumberOfActivities = len(self.app.model.activities)
+        numberOfLocations = len(self.app.model.groupedActivities)
         if filteredNumberOfActivities == totalNumberOfActivities:
             self.numberOfActivities.set(str(filteredNumberOfActivities))
         else:
@@ -879,13 +877,13 @@ class FitBrowser(tkinter.Frame):
         self.numberOfLocations.set(str(numberOfLocations))
 
     def updateWidgetsAfterOpen(self):
-        numberOfActivities = len(self.app.activities)
+        numberOfActivities = len(self.app.model.activities)
         self.statusMessage.set("{0} activities loaded.".format(numberOfActivities))
 
         self.updateNumberOfActivities()
         self.updateWidgets()
 
-        if self.loaded and self.app.config["autostart"]:
+        if self.loaded and self.app.model.config["autostart"]:
             self.start()
 
     def updateFileLoadStatistics(self):
@@ -898,7 +896,7 @@ class FitBrowser(tkinter.Frame):
                 if self.withLocationOnly.get():
                     activities = fitact.ActivitiesFilteredWithLocationOnly(activities)
                 self.app.setActivities(activities)
-                self.locationHelper = UiLocationResolver(self, self.app.groupedActivities, self.app.geoLocator)
+                self.locationHelper = UiLocationResolver(self, self.app.model.groupedActivities, self.app.model.geoLocator)
                 self.locationHelper.start()
             else:
                 self.locationHelper = None
@@ -929,7 +927,7 @@ class FitBrowser(tkinter.Frame):
         self.numberOfActivities.set("")
         self.numberOfLocations.set("")
         self.locationHelper = None
-        self.openHelper = UiFilesOpener(self, fileNames, self.app.config["groupRadiusKm"])
+        self.openHelper = UiFilesOpener(self, fileNames, self.app.model.config["groupRadiusKm"])
         self.openHelper.start()
         self.top.after(FitBrowser.updatePeriodMs, self.updateStatisticsDuringOpen)
 
@@ -950,7 +948,7 @@ class FitBrowser(tkinter.Frame):
         self.updateWidgets()
         self.statusMessage.set("Server started at " + self.app.url + ".")
         self.top.after(FitBrowser.updatePeriodMs, self.updateHttpStatistics)
-        if self.running and self.app.config["autoopen"]:
+        if self.running and self.app.model.config["autoopen"]:
             self.openUrl()
 
     def updateHttpStatistics(self):
@@ -1002,8 +1000,8 @@ class FitBrowser(tkinter.Frame):
         self.stop()
 
     def configureHTTPFromMenu(self):
-        currentHttpHostName = self.app.config["http"]["hostName"]
-        currentHttpPortNumber = self.app.config["http"]["portNumber"]
+        currentHttpHostName = self.app.model.config["http"]["hostName"]
+        currentHttpPortNumber = self.app.model.config["http"]["portNumber"]
         httpConfigurator = HttpConfigurator(self, currentHttpHostName, currentHttpPortNumber)
         httpConfigurator.run()
         if httpConfigurator:
@@ -1012,8 +1010,8 @@ class FitBrowser(tkinter.Frame):
             if len(newPortNumber) == 0:
                 newPortNumber = "0"
             if (len(newHostName) > 0) and newPortNumber.isdigit():
-                self.app.config["http"]["hostName"] = newHostName
-                self.app.config["http"]["portNumber"] = int(newPortNumber)
+                self.app.model.config["http"]["hostName"] = newHostName
+                self.app.model.config["http"]["portNumber"] = int(newPortNumber)
                 self.updateAppConfigurationFromUi()
                 self.statusMessage.set("HTTP Server configuration updated.")
             else:
@@ -1023,20 +1021,13 @@ class FitBrowser(tkinter.Frame):
 
     def withLocationOnlyCallback(self, *args):
         if self.withLocationOnly.get():
-            self.app.filterWithLocationOnly()
+            self.app.model.applyWithLocationOnly()
             self.statusMessage.set("Only showing activities with GPS locations.")
-            self.updateNumberOfActivities()
-
-    def filterBySportCallback(self, *args):
-        sport = self.filterBySport.get()
-        if sport != "":
-            self.app.filterBySport(sport)
-            self.statusMessage.set("Only showing \"" + sport + "\" activities.")
             self.updateNumberOfActivities()
 
     def geonamesEnableCallback(self, *args):
         if self.geonamesEnable.get():
-            currentUserName = self.app.config["geonames"]["userName"]
+            currentUserName = self.app.model.config["geonames"]["userName"]
             try:
                 isUserNameValid = fitgeo.check_geonames_username(currentUserName)
             except:
@@ -1046,9 +1037,9 @@ class FitBrowser(tkinter.Frame):
                 self.geonamesEnable.set(False)
 
     def configureGeonamesFromMenu(self):
-        currentUserName = self.app.config["geonames"]["userName"]
-        currentDatabase = self.app.config["geonames"]["database"]
-        currentCacheRadiusKm = self.app.config["geonames"]["cacheRadiusKm"]
+        currentUserName = self.app.model.config["geonames"]["userName"]
+        currentDatabase = self.app.model.config["geonames"]["database"]
+        currentCacheRadiusKm = self.app.model.config["geonames"]["cacheRadiusKm"]
         geonamesConfigurator = GeonamesConfigurator(self, currentUserName, currentDatabase, currentCacheRadiusKm)
         geonamesConfigurator.run()
         if geonamesConfigurator:
@@ -1065,9 +1056,9 @@ class FitBrowser(tkinter.Frame):
                 except:
                     isUserNameValid = False
                 if isUserNameValid:
-                    self.app.config["geonames"]["userName"] = newUserName
-                    self.app.config["geonames"]["database"] = newDatabase
-                    self.app.config["geonames"]["cacheRadiusKm"] = newCacheRadiusKm
+                    self.app.model.config["geonames"]["userName"] = newUserName
+                    self.app.model.config["geonames"]["database"] = newDatabase
+                    self.app.model.config["geonames"]["cacheRadiusKm"] = newCacheRadiusKm
                     self.updateAppConfigurationFromUi()
                     self.statusMessage.set("Geonames configuration updated.")
                     self.geonamesEnable.set(True)
@@ -1081,7 +1072,7 @@ class FitBrowser(tkinter.Frame):
 
     def googleMapsEnableCallback(self, *args):
         if self.googleMapsEnable.get():
-            currentApiKey = self.app.config["googleMaps"]["apiKey"]
+            currentApiKey = self.app.model.config["googleMaps"]["apiKey"]
             try:
                 isKeyValid = fitkey.check_google_api_key(currentApiKey)
             except:
@@ -1091,7 +1082,7 @@ class FitBrowser(tkinter.Frame):
                 self.googleMapsEnable.set(False)
 
     def configureGoogleMapsFromMenu(self):
-        currentApiKey = self.app.config["googleMaps"]["apiKey"]
+        currentApiKey = self.app.model.config["googleMaps"]["apiKey"]
         googleMapsConfigurator = GoogleMapsConfigurator(self, currentApiKey)
         googleMapsConfigurator.run()
         if googleMapsConfigurator:
@@ -1102,7 +1093,7 @@ class FitBrowser(tkinter.Frame):
                 except:
                     isKeyValid = False
                 if isKeyValid:
-                    self.app.config["googleMaps"]["apiKey"] = newApiKey
+                    self.app.model.config["googleMaps"]["apiKey"] = newApiKey
                     self.statusMessage.set("Google Maps configuration updated.")
                     self.updateAppConfigurationFromUi()
                     self.googleMapsEnable.set(True)
@@ -1115,7 +1106,7 @@ class FitBrowser(tkinter.Frame):
         self.updateAppConfigurationFromUi()
 
     def configureOtherOptionsFromMenu(self):
-        currentGroupRadiusKm = self.app.config["groupRadiusKm"]
+        currentGroupRadiusKm = self.app.model.config["groupRadiusKm"]
         generalOptionsConfigurator = GeneralOptionsConfigurator(self, currentGroupRadiusKm)
         generalOptionsConfigurator.run()
         if generalOptionsConfigurator:
@@ -1125,7 +1116,7 @@ class FitBrowser(tkinter.Frame):
             except:
                 newGroupRadiusKm = -1
             if newGroupRadiusKm >= 0:
-                self.app.config["groupRadiusKm"] = newGroupRadiusKm
+                self.app.model.config["groupRadiusKm"] = newGroupRadiusKm
                 self.updateAppConfigurationFromUi()
                 self.statusMessage.set("Options updated.")
             else:
@@ -1136,22 +1127,22 @@ class FitBrowser(tkinter.Frame):
 
     def applyFilterFromMenu(self):
         self.statusMessage.set("Applying filter ...")
-        currentFilterProperties = self.app.activities.filterProperties if isinstance(self.app.activities, fitact.FilteredActivities) else None
+        currentFilterProperties = self.app.model.filter
         applyFilter = ApplyFilter(self, self.app, currentFilterProperties)
         applyFilter.run()
         if applyFilter:
-            self.app.applyFilter(applyFilter.filterProperties)
+            self.app.model.filter = applyFilter.filterProperties
             self.updateNumberOfActivities()
-            self.statusMessage.set(str(len(self.app.activities)) + " activities filtered.")
+            self.statusMessage.set(str(len(self.app.model.activities)) + " activities filtered.")
         else:
             self.statusMessage.set("Filter canceled.")
 
     def resetFilterFromMenu(self):
         if not self.loaded:
             return
-        self.app.resetFilter()
+        self.app.model.filter = None
         self.updateNumberOfActivities()
-        self.statusMessage.set("Filter reset, " + str(len(self.app.activities)) + " activities loaded.")
+        self.statusMessage.set("Filter reset, " + str(len(self.app.model.activities)) + " activities loaded.")
 
     def copyUrlFromMenu(self):
         if self.running:
@@ -1177,7 +1168,7 @@ class FitBrowser(tkinter.Frame):
             return
         cssFileName = str(Path(fileName))
         self.builtinCss.set(False)
-        self.app.config["html"]["cssFileName"] = cssFileName
+        self.app.model.config["html"]["cssFileName"] = cssFileName
         self.statusMessage.set("Using CSS document \"" + cssFileName + "\".")
         self.updateAppConfigurationFromUi()
 

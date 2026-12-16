@@ -169,6 +169,63 @@ menu is disabled when the built-in Web server is running.
     in kilometers, of one another are grouped into a single location group,
     i.e., they will share the same marker on the activities overview map.
 
+# Web Views
+
+## Home Page
+
+After starting the Web server, you can point your browser to the URL
+shown in the status bar, or simply click on `Open URL in Browser` in
+the `Server` menu.
+
+This "home page" shows:
+
+- A map view showing all of your activities, grouped by location.
+  Zooming in and clicking on a flag gives you a `Show activities`
+  link that takes you to a `Location Page`, listing all
+  activities around that location. Note that grouping is controlled
+  by the `Group Radius` option, see `Options` above.
+- An annual overview. This is a table that shows, for each year,
+  a brief summary of the activities in that year, and the locations
+  of those activities. You can click on the years to navigate to
+  an `Annual Page`, or you can click on each location to navigate
+  to a `Location Page` -- same as the markers in the map view.
+- A filter form where you can filter activities by sport, date,
+  distance, and/or location. Checking "With Location Only" only
+  shows activities that have location information. Click `Apply`
+  to apply these filter parameters. Click `Reset` to reset the
+  filter to show all activities again.
+
+## Annual Page
+
+Annual pages show:
+
+- A map view showing all of your activities in that year.
+- Monthly overviews. Clicking any month takes you to the detailed
+  list below. Clicking any location takes you to a `Location Page`.
+- Details, a list of all individual activities in that year. Clicking
+  on a link in the details takes you to an `Activity Page`.
+
+## Location Page
+
+Location pages show a detailed list of all activities near that
+location, sorted by date. Clicking on a link takes you to an
+`Activity Page`.
+
+Again, grouping is controlled by the `Group Radius` option, see
+`Options` above.
+
+There is no map in this view because it is pointless to show a map
+with a single location only.
+
+## Activity Page
+
+Activity pages show:
+
+- A map showing the route of this activity, with kilometer markers.
+- A table with splits, elevation difference and average heart rate
+  (if available) for each kilometer.
+- An elevation profile showing elevation over distance.
+
 # Formatting
 
 Formatting is controlled by a CSS Stylesheet. **Fit Browser** by default
