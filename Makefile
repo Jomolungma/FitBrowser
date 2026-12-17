@@ -19,7 +19,7 @@ test:
 	pytest --cov=fitbrowser --cov-report html
 
 clean:
-	rm -rf __pycache__ */__pycache__
+	rm -rf __pycache__ */__pycache__ */*/__pycache__
 	rm -rf .pytest_cache .coverage htmlcov
 	rm -rf dist build fitbrowser.egg-info fitbrowser.spec
 	find . -name '*~' -exec rm {} \;

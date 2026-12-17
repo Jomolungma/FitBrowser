@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from fitbrowser import fitact
+from fitbrowser.fitact import fitactivity
 
 START = datetime(2026, 7, 5, 8, 0, 0, tzinfo=timezone.utc)
 
@@ -19,7 +20,7 @@ TRIATHLON = [
 
 
 def semicircles(degrees):
-    return round(degrees / fitact.SEMICIRCLE_TO_DEGREE)
+    return round(degrees / fitactivity.SEMICIRCLE_TO_DEGREE)
 
 
 def makeFitMessages(sessions):
@@ -58,7 +59,7 @@ def fakeFitDecoder(monkeypatch):
     returned list's first element, instead of decoding a real FIT file.
     """
     holder = []
-    monkeypatch.setattr(fitact.Stream, 'from_buffered_reader', staticmethod(lambda source: None))
+    monkeypatch.setattr(fitactivity.Stream, 'from_buffered_reader', staticmethod(lambda source: None))
     monkeypatch.setattr(fitact.FitActivity, '_decode_fit', classmethod(lambda cls, stream: holder[0]))
     return holder
 

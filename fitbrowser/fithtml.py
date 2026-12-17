@@ -33,10 +33,12 @@ from os import path
 
 if __package__ == "fitbrowser":
     from . import fitact
+    from . import fitutils
     from . import fitcss
     from . import fitelevation
 else:
     import fitact
+    import fitutils
     import fitcss
     import fitelevation
 
@@ -260,7 +262,7 @@ class FitHtmlFormatter:
     def cumulateActivities(self, activities):
         activityCount = 0
         activitySports = dict()
-        activityLocations = fitact.LocationSet(self.model.config["groupRadiusKm"])
+        activityLocations = fitutils.LocationSet(self.model.config["groupRadiusKm"])
 
         for act in activities:
             activityCount += 1

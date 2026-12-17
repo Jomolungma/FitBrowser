@@ -15,6 +15,7 @@ from pathlib import Path
 
 if __package__ == "fitbrowser":
     from . import fitact
+    from . import fitutils
     from . import fitbgfo
     from . import fitapp
     from . import fitcss
@@ -22,6 +23,7 @@ if __package__ == "fitbrowser":
     from . import fitgeo
 else:
     import fitact
+    import fitutils
     import fitbgfo
     import fitapp
     import fitcss
@@ -573,7 +575,7 @@ class UiFilesOpener(fitbgfo.BgFilesOpener):
     def __init__(self, parent, files, groupRadiusKm):
         self.parent = parent
         self.count = 0
-        self.locations = fitact.LocationSet(groupRadiusKm)
+        self.locations = fitutils.LocationSet(groupRadiusKm)
         super().__init__(files, self.activityLoaded, self.fileLoaded)
 
     def fileLoaded(self, fileName, isFinished):
