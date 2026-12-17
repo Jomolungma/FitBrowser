@@ -54,6 +54,7 @@ class Logbook3Activities(Activities):
         callback: if not None, called with each Activity as soon as it has
         been parsed (skipped/excluded activities are not reported).
         """
+        # pylint: disable=duplicate-code
         self.name = name if name is not None else (
             str(source) if isinstance(source, (str, os.PathLike)) else getattr(source, 'name', None))
         tree = ET.parse(source)
@@ -96,6 +97,7 @@ class Logbook3Activities(Activities):
             total_distance_m, total_duration_s = last['distance_m'], last['duration_s']
         elevation = self.extract_elevation(timestamp)
 
+        # pylint: disable=duplicate-code
         return {
             'id': activity['id'],
             'timestamp': activity['start_time'],

@@ -7,6 +7,7 @@ def checkHtmlPage(rg, url):
     out = io.BytesIO()
     assert rg.hasFile(url)
     rg.copyFile(url, out)
+    out.seek(0)
     hp = html5lib.HTMLParser(strict=True)
     hp.parse(out)
 

@@ -49,6 +49,7 @@ class TcxActivities(Activities):
         callback: if not None, called with each Activity as soon as it has
         been parsed (skipped/excluded activities are not reported).
         """
+        # pylint: disable=duplicate-code
         self.name = name if name is not None else (
             str(source) if isinstance(source, (str, os.PathLike)) else getattr(source, 'name', None))
         tree = ET.parse(source)
@@ -90,6 +91,7 @@ class TcxActivities(Activities):
         first = self._first_trackpoint(activity)
         elevation = self.elevation_from_records(records)
 
+        # pylint: disable=duplicate-code
         return {
             'id': activity['id'],
             'timestamp': activity['start_time'],
