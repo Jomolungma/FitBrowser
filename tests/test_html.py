@@ -1,20 +1,13 @@
-import io
 import html5lib
 from .dummyactivities import *
 from .fittesthelpers import *
 
 def checkHtmlPage(rg, url):
-    out = io.BytesIO()
-    assert rg.hasFile(url)
-    rg.copyFile(url, out)
-    out.seek(0)
     hp = html5lib.HTMLParser(strict=True)
-    hp.parse(out)
+    hp.parse(generate(rg, url))
 
 def checkSvg(rg, url):
-    out = io.BytesIO()
-    assert rg.hasFile(url)
-    rg.copyFile(url, out)
+    generate(rg, url)
     
 def test_ActivitiesOverview():
     rg = makeTestResourceGenerator()
@@ -26,7 +19,7 @@ def test_AnnualPages():
     year = rg.model.activities.calendar.getFirstYear()
     while year is not None:
         count = count + 1
-        checkHtmlPage(rg, f"/{year:4d}.html")
+        checkHtmlPage(rg, f"/{year:04d}.html")
         year = rg.model.activities.calendar.getNextYear(year)
     assert count > 0
 
